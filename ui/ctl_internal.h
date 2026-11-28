@@ -21,10 +21,12 @@ void th_focus(int x, int y, int w, int h);
 void sb_draw(int x, int y, int len, bool vert, int value, int max, int page);
 int sb_mouse(int along, int len, int value, int max, int page, bool down,
              int *part);
+int sb_mouse_repeat(int along, int len, int value, int max, int part);
 
 void edit_draw(control *c);
 bool edit_key(control *c);
 void edit_mouse(control *c, int mx, int my, bool down, bool dbl);
+void edit_mouse_repeat(control *c, int my);
 void edit_fix_scroll(control *c);
 
 void tree_draw(control *c);

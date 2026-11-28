@@ -476,6 +476,13 @@ void tree_mouse(control *c, int mx, int my, bool down, bool dbl) {
             c->top = sb_mouse(my - 2, c->ah - 4, c->top, t->nvis - rows, rows,
                               false, &part);
             ensure_visible(c);
+        } else if (t->sb_part == 1 || t->sb_part == 2) {
+            int top = sb_mouse_repeat(my - 2, c->ah - 4, c->top,
+                                      t->nvis - rows, t->sb_part);
+            if (top != c->top) {
+                c->top = top;
+                ensure_visible(c);
+            }
         }
         return;
     }

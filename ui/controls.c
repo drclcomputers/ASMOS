@@ -34,10 +34,14 @@ static int s_last_down_x, s_last_down_y; /* a double-click stays put */
 static int s_last_down_item = -1;
 static int s_drag_off; /* scrollbar thumb grab offset */
 static int s_drag_part;
+static uint32_t s_sb_repeat_t;
+static bool s_sb_repeat_first;
 
 /* (a double-click's time: the mouse settings, drivers/mousemove.h) */
 #define DBLCLICK_MS mouse_dblclick_ms()
 #define SB_W 8 /* built-in scrollbar width */
+#define SB_REPEAT_DELAY_MS 400
+#define SB_REPEAT_MS 80
 #define POPUP_ROWS 8
 
 // small helpers
@@ -315,6 +319,8 @@ int sb_mouse(int along, int len, int value, int max, int page, bool down,
     sb_geo_t g;
     sb_geo(len, value, max, page, &g);
     if (down) {
+        s_sb_repeat_t = time_millis();
+        s_sb_repeat_first = true;
         if (along < SB_W)
             *part = 1;
         else if (along >= len - SB_W)
@@ -358,6 +364,26 @@ int sb_mouse(int along, int len, int value, int max, int page, bool down,
     if (v < 0)
         v = 0;
     return v;
+}
+
+int sb_mouse_repeat(int along, int len, int value, int max, int part) {
+    if ((part != 1 && part != 2) ||
+        (part == 1 ? along >= SB_W : along < len - SB_W))
+        return value;
+
+    uint32_t now = time_millis();
+    uint32_t delay = s_sb_repeat_first ? SB_REPEAT_DELAY_MS : SB_REPEAT_MS;
+    if (now - s_sb_repeat_t < delay)
+        return value;
+
+    s_sb_repeat_t = now;
+    s_sb_repeat_first = false;
+    value += part == 1 ? -5 : 5;
+    if (value > max)
+        value = max;
+    if (value < 0)
+        value = 0;
+    return value;
 }
 
 // creation / destruction
@@ -1512,6 +1538,7 @@ static void mouse_move(control *c) {
     case CTL_EDIT:
         if (mouse.dx || mouse.dy)
             edit_mouse(c, mx, my, false, false);
+        edit_mouse_repeat(c, my);
         break;
     case CTL_TREE:
         tree_mouse(c, mx, my, false, false);
@@ -1523,6 +1550,13 @@ static void mouse_move(control *c) {
             int part = 5;
             list_scroll_to(c, sb_mouse(my - 2, c->ah - 4, c->top, n - rows,
                                        rows, false, &part));
+        } else if (s_drag_part == 11 || s_drag_part == 12) {
+            int first = (c->style & LBS_HEADER) ? 1 : 0;
+            int rows = list_rows(c), n = c->count - first;
+            int top = sb_mouse_repeat(my - 2, c->ah - 4, c->top, n - rows,
+                                      s_drag_part - 10);
+            if (top != c->top)
+                list_scroll_to(c, top);
         }
         break;
     case CTL_VSCROLL:
@@ -1531,6 +1565,14 @@ static void mouse_move(control *c) {
             bool v = c->type == CTL_VSCROLL;
             int nv = sb_mouse(v ? my : mx, v ? c->ah : c->aw, c->value, c->max,
                               c->page, false, &s_drag_part);
+            if (nv != c->value) {
+                c->value = nv;
+                ctl_invoke(c, EV_CHANGE);
+            }
+        } else if (s_drag_part == 1 || s_drag_part == 2) {
+            bool v = c->type == CTL_VSCROLL;
+            int nv = sb_mouse_repeat(v ? my : mx, v ? c->ah : c->aw, c->value,
+                                     c->max, s_drag_part);
             if (nv != c->value) {
                 c->value = nv;
                 ctl_invoke(c, EV_CHANGE);

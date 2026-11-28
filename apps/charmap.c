@@ -202,10 +202,10 @@ static void cm_init(void *state) {
                          CS_BORDER | CS_FOCUSABLE);
     s->big = ctl_custom(w, PX, GY, 36, 36, paint_big, NULL, CS_BORDER);
     ctl_custom(w, PX, GY + 40, 36, 50, paint_codes, NULL, 0);
-    s->text = ctl_edit(w, GX, GY + GH + 4, GW - 46, 12, "", 60, 0, NULL);
+    s->text = ctl_edit(w, GX, GY + GH + 2, GW - 46, 12, "", 60, 0, NULL);
     ctl_set_tooltip(s->text, "Double-click characters to gather them here");
     s->copy =
-        ctl_button(w, GX + GW - 42, GY + GH + 4, 42, 13, "Copy", 1, on_copy);
+        ctl_button(w, GX + GW - 42, GY + GH + 2, 42, 13, "Copy", 1, on_copy);
     ctl_set_tooltip(s->copy, "To the clipboard (the box, or the one picked)");
     menu *m = window_add_menu(w, "File");
     menu_add_item(m, "Close", m_close);

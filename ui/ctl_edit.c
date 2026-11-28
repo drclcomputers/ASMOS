@@ -543,6 +543,16 @@ void edit_mouse(control *c, int mx, int my, bool down, bool dbl) {
     edit_fix_scroll(c);
 }
 
+void edit_mouse_repeat(control *c, int my) {
+    if (!multi(c) || !has_vsb(c) ||
+        (s_sb_part != 1 && s_sb_part != 2))
+        return;
+    int rows = rows_of(c);
+    int max = edit_line_count(c) - rows;
+    c->scroll_y =
+        sb_mouse_repeat(my - 2, c->ah - 4, c->scroll_y, max, s_sb_part);
+}
+
 /* caret shown right now (blinks; solid just after typing) */
 bool edit_caret_on(const control *c) {
     if (g_cfg.caret_no_blink) /* Settings > Performance */

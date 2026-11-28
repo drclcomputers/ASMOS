@@ -405,7 +405,7 @@ static void cal_init(void *state) {
     cal_state_t *s = state;
     int cw = GRID_W + 12;
     int ch = 18 + GRID_H + 3 + 12 + 16;
-    s->win = app_window(s, "Calendar", 50, 20, cw + 2, ch + 17, LIGHT_GRAY, 0);
+    s->win = app_window(s, "Calendar", 50, 20, cw + 2, ch + 17, DARK_GRAY, 0);
     if (!s->win)
         return;
     s->win->lazy_custom = true; /* changes come from handlers and on_frame */

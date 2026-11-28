@@ -447,7 +447,7 @@ static void picview_init(void *state) {
                          on_view, CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
     s->vsb = ctl_vscroll(s->win, cw - SB, 0, ch - STATUS - SB, on_scroll);
     ctl_style_add(s->vsb, CS_ANCHOR_RIGHT | CS_STRETCH_H);
-    s->hsb = ctl_hscroll(s->win, 0, ch - STATUS - SB, cw - SB, on_scroll);
+    s->hsb = ctl_hscroll(s->win, 0, ch - STATUS - SB, cw - SB - 2, on_scroll);
     ctl_style_add(s->hsb, CS_ANCHOR_BOTTOM | CS_STRETCH_W);
     s->status = ctl_status(s->win, "");
     s->vw = cw - SB;
