@@ -332,11 +332,11 @@ int sb_mouse(int along, int len, int value, int max, int page, bool down,
     switch (*part) {
     case 1:
         if (down)
-            v -= 1;
+            v -= 5;
         break;
     case 2:
         if (down)
-            v += 1;
+            v += 5;
         break;
     case 3:
         if (down)
