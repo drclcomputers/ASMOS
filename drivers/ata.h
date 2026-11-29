@@ -13,6 +13,9 @@
  * maps the boot disk to HDA (BIOS drive number breaks ties) and the next disk
  * to HDB. Drives without LBA use their reported CHS geometry.
  *
+ * SATA disks on an AHCI controller (drivers/ahci.c) join them: the same
+ * units, the same calls.
+ *
  * Several sectors go in one command (ata_read_sectors, ata_write_sectors):
  * READ/WRITE MULTIPLE where the drive has it (up to 16 sectors per data
  * request), else READ/WRITE SECTORS with a count. A write is flushed once
@@ -44,7 +47,7 @@
 #define ATA_CMD_FLUSH 0xE7
 #define ATA_CMD_IDENTIFY 0xEC
 
-#define ATA_MAX_DISKS 4
+#define ATA_MAX_DISKS 8 /* 4 on IDE (channel * 2 + slave), then AHCI's */
 
 typedef struct {
     bool present;
@@ -56,25 +59,20 @@ typedef struct {
     char model[41];
     uint8_t multi; /* sectors per data request of READ/WRITE MULTIPLE
                     * (0: the drive can't, plain READ/WRITE SECTORS) */
+    bool ahci;     /* a SATA disk on AHCI: its disk number there in port */
+    uint8_t port;
 } ata_disk_t;
 
-/* Probe controllers and disks; bios_boot_drive = DL at boot (0x80...).
- * Returns the number of hard disks found. */
 int ata_init(uint8_t bios_boot_drive);
-/* Disk behind logical unit 0 (HDA) / 1 (HDB), or NULL. */
 const ata_disk_t *ata_unit(uint8_t unit);
-/* Where the controllers are (for boot messages). */
 const char *ata_controller_desc(void);
 
 bool ata_read_sector(uint8_t unit, uint32_t lba, void *buf);
 bool ata_write_sector(uint8_t unit, uint32_t lba, const void *buf);
-/* count sectors (1..255) from lba, in as few commands as can be */
 bool ata_read_sectors(uint8_t unit, uint32_t lba, uint8_t count, void *buf);
 bool ata_write_sectors(uint8_t unit, uint32_t lba, uint8_t count,
                        const void *buf);
-/* Shut down / restart: every disk writes out its cache and, with
- * spin_down, stops (STANDBY IMMEDIATE: heads parked). Returns when they
- * are done (or after a few seconds a drive does not answer). */
+/* Shut down / restart: every disk writes out its cache */
 void ata_park(bool spin_down);
 
 #endif

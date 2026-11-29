@@ -36,12 +36,14 @@ gputest: o/gputest.o o/gpu_real.o o/lib/mem.o o/lib/string.o o/start.o
 o/gputest.o: gputest.c ; @mkdir -p o; gcc $(CFLAGS) -c $< -o $@
 o/gpu_real.o: $(R)/drivers/gpu.c ; @mkdir -p o; gcc $(CFLAGS) -c $< -o $@
 # the kernel's drivers/ata.c (its CD-ROM part) on a model drive (atapitest.c)
-atapitest: o/atapitest.o o/ata_real.o o/lib/mem.o o/lib/string.o o/start.o
+atapitest: o/atapitest.o o/ata_real.o o/ahci_real.o o/ahcistub.o o/lib/mem.o o/lib/string.o o/start.o
 	ld -m elf_i386 -static -o $@ $^ 2>&1 | grep -v 'missing .note\|NOTE: This' ; true
 o/atapitest.o: atapitest.c ; @mkdir -p o; gcc $(CFLAGS) -c $< -o $@
 o/ata_real.o: $(R)/drivers/ata.c ; @mkdir -p o; gcc $(CFLAGS) -c $< -o $@
+o/ahci_real.o: $(R)/drivers/ahci.c ; @mkdir -p o; gcc $(CFLAGS) -c $< -o $@
+o/ahcistub.o: ahcistub.c ; @mkdir -p o; gcc $(CFLAGS) -c $< -o $@
 # the same drivers/ata.c on a model IDE hard disk (hdtest.c)
-hdtest: o/hdtest.o o/ata_real.o o/lib/mem.o o/lib/string.o o/start.o
+hdtest: o/hdtest.o o/ata_real.o o/ahci_real.o o/ahcistub.o o/lib/mem.o o/lib/string.o o/start.o
 	ld -m elf_i386 -static -o $@ $^ 2>&1 | grep -v 'missing .note\|NOTE: This' ; true
 o/hdtest.o: hdtest.c ; @mkdir -p o; gcc $(CFLAGS) -c $< -o $@
 clean: ; rm -rf o sim gputest atapitest hdtest rtcfg.c simguard.c out

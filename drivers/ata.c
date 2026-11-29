@@ -4,6 +4,7 @@
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
 #include "drivers/ata.h"
+#include "drivers/ahci.h"
 #include "drivers/cdrom.h"
 #include "drivers/pci.h"
 #include "lib/io.h"
@@ -17,9 +18,9 @@ typedef struct {
 } ata_channel_t;
 
 static ata_channel_t s_chan[2] = {{0x1F0, 0x3F6}, {0x170, 0x376}};
-static ata_disk_t s_disks[ATA_MAX_DISKS]; /* index = channel*2 + slave */
+static ata_disk_t s_disks[ATA_MAX_DISKS]; /* channel*2 + slave, AHCI 4.. */
 static int8_t s_unit[2] = {-1, -1};       /* logical unit -> s_disks index */
-static char s_desc[48] = "legacy ports";
+static char s_desc[96] = "legacy ports";
 
 // low level
 
@@ -50,7 +51,7 @@ static bool wait_drq(const ata_channel_t *c) {
     while (limit--) {
         uint8_t s = status(c);
         if (s & ATA_SR_BSY)
-            continue; /* other bits undefined while BSY */
+            continue;
         if (s & (ATA_SR_ERR | ATA_SR_DF))
             return false;
         if (s & ATA_SR_DRQ)
@@ -65,7 +66,6 @@ static bool wait_ready(const ata_channel_t *c) {
     return !(status(c) & (ATA_SR_ERR | ATA_SR_DF));
 }
 
-/* Program drive/head + address registers for count sectors (1..255). */
 static bool set_address(const ata_disk_t *d, const ata_channel_t *c,
                         uint32_t lba, int count) {
     if (lba >= d->sectors || count < 1 || count > 255 ||
@@ -105,9 +105,6 @@ static ata_disk_t *disk_of(uint8_t unit) {
 }
 
 // detection
-
-/* PCI IDE controller in native mode: use its BARs. Compatibility mode (the
- * norm on 386-Pentium boards, and ISA cards) keeps the legacy ports. */
 static void find_controller(void) {
     const pci_dev_t *ide = pci_find_class(0x01, 0x01, 0);
     if (!ide) {
@@ -119,7 +116,7 @@ static void find_controller(void) {
     int native = 0;
     for (int ch = 0; ch < 2; ch++) {
         if (!(ide->prog_if & (1 << (ch * 2))))
-            continue; /* this channel is in compatibility mode */
+            continue;
         uint16_t b = pci_bar_io(ide, ch * 2), k = pci_bar_io(ide, ch * 2 + 1);
         if (b && k) {
             s_chan[ch].base = b;
@@ -133,10 +130,10 @@ static void find_controller(void) {
 
 static void reset_channel(const ata_channel_t *c) {
     if (status(c) == 0xFF)
-        return;          /* nothing on this cable */
-    outb(c->ctrl, 0x06); /* SRST + nIEN (we poll; keep IRQ 14/15 quiet) */
+        return;
+    outb(c->ctrl, 0x06);
     for (int i = 0; i < 40; i++)
-        inb(c->ctrl); /* >5 us */
+        inb(c->ctrl);
     outb(c->ctrl, 0x02);
     wait_not_busy(c, 0x400000);
 }
@@ -151,13 +148,14 @@ static void copy_model(char *dst, const uint16_t *id) {
         dst[i] = 0;
 }
 
+static bool fill_from_id(ata_disk_t *d, const uint16_t *id, bool lba48);
+
 static bool identify(int ch, int slave, ata_disk_t *d) {
     const ata_channel_t *c = &s_chan[ch];
     outb(c->base + ATA_REG_DRIVE, slave ? 0xB0 : 0xA0);
     delay400(c);
     if (status(c) == 0xFF)
         return false;
-    /* registers must hold what we write, or there is no drive */
     outb(c->base + ATA_REG_SECCOUNT, 0x55);
     outb(c->base + ATA_REG_LBA_LO, 0xAA);
     if (inb(c->base + ATA_REG_SECCOUNT) != 0x55 ||
@@ -171,8 +169,6 @@ static bool identify(int ch, int slave, ata_disk_t *d) {
     delay400(c);
     if (status(c) == 0 || !wait_not_busy(c, 0x400000))
         return false;
-    /* ATAPI / SATA signatures: not a hard disk we can use (a CD drive is
-     * looked at by atapi_identify) */
     if (inb(c->base + ATA_REG_LBA_MID) || inb(c->base + ATA_REG_LBA_HI))
         return false;
     if (!wait_drq(c))
@@ -180,10 +176,15 @@ static bool identify(int ch, int slave, ata_disk_t *d) {
     uint16_t id[256];
     for (int i = 0; i < 256; i++)
         id[i] = inw(c->base + ATA_REG_DATA);
-
-    memset(d, 0, sizeof(*d));
+    if (!fill_from_id(d, id, false))
+        return false;
     d->channel = (uint8_t)ch;
     d->slave = (uint8_t)slave;
+    return d->present;
+}
+
+static bool fill_from_id(ata_disk_t *d, const uint16_t *id, bool lba48) {
+    memset(d, 0, sizeof(*d));
     d->cyls = id[1];
     d->heads = id[3];
     d->spt = id[6];
@@ -194,6 +195,11 @@ static bool identify(int ch, int slave, ata_disk_t *d) {
     }
     d->lba = (id[49] & (1 << 9)) != 0;
     uint32_t lba_sectors = id[60] | ((uint32_t)id[61] << 16);
+    if (lba48 && (id[83] & (1 << 10)) && (id[100] || id[101])) {
+        lba_sectors = id[100] | ((uint32_t)id[101] << 16);
+        if (id[102] || id[103])
+            lba_sectors = 0xFFFFFFFFu;
+    }
     if (d->lba && lba_sectors)
         d->sectors = lba_sectors;
     else {
@@ -203,14 +209,11 @@ static bool identify(int ch, int slave, ata_disk_t *d) {
     if (!d->lba && (!d->heads || !d->spt || d->heads > 16))
         return false;
     copy_model(d->model, id);
-    d->multi = (uint8_t)(id[47] & 0xFF); /* (the most; set_multiple picks) */
+    d->multi = (uint8_t)(id[47] & 0xFF);
     d->present = d->sectors != 0;
-    return d->present;
+    return true;
 }
 
-/* An ASMOS boot sector (OEM "ASMOS") in sector 0 (a disk without
- * partitions, like the old 32 MB image), or in the first sector of the
- * active partition (what Setup and tools/mkdisk.py make). */
 static bool is_asmos_disk(int idx) {
     uint8_t buf[512];
     int8_t saved = s_unit[0];
@@ -232,8 +235,7 @@ static bool is_asmos_disk(int idx) {
     return ok;
 }
 
-/* READ/WRITE MULTIPLE: up to 16 sectors per data request (a power of 2
- * the drive takes), turned on by SET MULTIPLE MODE; refused: not used */
+/* READ/WRITE MULTIPLE */
 static void set_multiple(ata_disk_t *d) {
     int most = d->multi, m = 16;
     d->multi = 0;
@@ -260,14 +262,32 @@ int ata_init(uint8_t bios_boot_drive) {
     for (int ch = 0; ch < 2; ch++)
         reset_channel(&s_chan[ch]);
     int found = 0;
-    for (int i = 0; i < ATA_MAX_DISKS; i++)
+    for (int i = 0; i < 4; i++) /* IDE: 2 channels, master and slave */
         if (identify(i / 2, i % 2, &s_disks[i])) {
             set_multiple(&s_disks[i]);
             found++;
         } else {
             s_disks[i].present = false;
-            atapi_identify(i / 2, i % 2); /* a CD drive? */
+            atapi_identify(i / 2, i % 2); /* CD drive */
         }
+    int na = ahci_init();
+    for (int k = 0; k < na && 4 + k < ATA_MAX_DISKS; k++) {
+        uint16_t id[256];
+        ata_disk_t *d = &s_disks[4 + k];
+        if (!ahci_identify(k, id) || !fill_from_id(d, id, true) || !d->lba ||
+            !d->present) {
+            d->present = false;
+            continue;
+        }
+        d->multi = 0;
+        d->ahci = true;
+        d->port = (uint8_t)k;
+        found++;
+    }
+    if (ahci_desc()[0]) {
+        uint32_t n = (uint32_t)strlen(s_desc);
+        snprintf(s_desc + n, sizeof(s_desc) - n, "; %s", ahci_desc());
+    }
 
     /* HDA = the disk we booted from: one carrying our boot sector. If
      * several do, the BIOS drive number picks (0x80 = first disk the BIOS
@@ -300,10 +320,6 @@ const ata_disk_t *ata_unit(uint8_t unit) { return disk_of(unit); }
 const char *ata_controller_desc(void) { return s_desc; }
 
 // I/O
-
-/* count sectors (1..255) in one command: READ/WRITE MULTIPLE (d->multi
- * sectors per data request), else READ/WRITE SECTORS (one per request).
- * A write is flushed once, at the end. */
 static bool xfer(ata_disk_t *d, uint32_t lba, int count, void *buf,
                  bool write) {
     const ata_channel_t *c = &s_chan[d->channel];
@@ -323,25 +339,20 @@ static bool xfer(ata_disk_t *d, uint32_t lba, int count, void *buf,
             outsw(c->base + ATA_REG_DATA, p, (uint32_t)n * 256);
         else
             insw(c->base + ATA_REG_DATA, p, (uint32_t)n * 256);
-        delay400(c); /* (then BSY, before the next request's DRQ) */
+        delay400(c);
         p += n * 512;
         left -= n;
     }
     if (!write)
         return true;
-    if (!wait_ready(c)) /* the write must finish before FLUSH */
+    if (!wait_ready(c))
         return false;
-    /* FLUSH CACHE is ATA-4+; old drives abort it, which is harmless (they
-     * have no write cache), so its error status is ignored. */
     outb(c->base + ATA_REG_COMMAND, ATA_CMD_FLUSH);
     delay400(c);
     wait_not_busy(c, 0x400000);
     return true;
 }
 
-/* in commands of at most 128 sectors (64 KB). READ/WRITE MULTIPLE failing
- * is tried again with the plain commands: if those work, the drive's
- * multiple mode is what failed (not used again); else it was the sectors */
 static bool transfer(uint8_t unit, uint32_t lba, int count, void *buf,
                      bool write) {
     ata_disk_t *d = disk_of(unit);
@@ -350,7 +361,13 @@ static bool transfer(uint8_t unit, uint32_t lba, int count, void *buf,
     uint8_t *p = (uint8_t *)buf;
     while (count > 0) {
         int n = count > 128 ? 128 : count;
-        if (!xfer(d, lba, n, p, write)) {
+        if (d->ahci) {
+            if (lba >= d->sectors || (uint32_t)n > d->sectors - lba ||
+                !ahci_transfer(d->port, lba, n, p, write))
+                return false;
+            if (write)
+                ahci_command(d->port, 0xEA, 5000);
+        } else if (!xfer(d, lba, n, p, write)) {
             uint8_t multi = d->multi;
             if (!multi)
                 return false;
@@ -385,9 +402,6 @@ bool ata_write_sectors(uint8_t unit, uint32_t lba, uint8_t count,
 }
 
 // shut down
-
-/* BSY clear within ms milliseconds (the timer runs: spinning down takes
- * seconds on old drives) */
 static bool wait_idle_ms(const ata_channel_t *c, uint32_t ms) {
     uint32_t t0 = time_millis();
     while (time_millis() - t0 < ms) {
@@ -418,24 +432,25 @@ void ata_park(bool spin_down) {
         const ata_disk_t *d = &s_disks[i];
         if (!d->present)
             continue;
-        /* FLUSH CACHE: old drives abort it (no write cache): fine */
+        if (d->ahci) {
+            ahci_command(d->port, 0xEA, 5000);
+            if (spin_down)
+                ahci_command(d->port, 0xE0, 10000);
+            continue;
+        }
         disk_cmd(d, ATA_CMD_FLUSH, 5000);
-        if (spin_down && !disk_cmd(d, 0xE0, 10000)) /* STANDBY IMMEDIATE */
-            disk_cmd(d, 0x94, 10000); /* the pre-ATA-2 code for it */
+        if (spin_down && !disk_cmd(d, 0xE0, 10000))
+            disk_cmd(d, 0x94, 10000);
     }
 }
 
-// the CD-ROM drive (ATAPI; drivers/cdrom.h)
-/* ATAPI sends a 12-byte SCSI packet after PACKET (A0h); cylinder registers
- * report data chunk sizes. Transfers are polled with timed waits. */
-
+// the CD-ROM drive
 static struct {
     bool present;
     uint8_t channel, slave;
     char model[41];
 } s_cd;
 
-/* BSY clear within ms (other bits are valid then) */
 static bool cd_wait(const ata_channel_t *c, uint32_t ms, uint8_t *st) {
     uint32_t t0 = time_millis();
     do {
@@ -452,16 +467,14 @@ static bool cd_wait(const ata_channel_t *c, uint32_t ms, uint8_t *st) {
 
 static bool atapi_identify(int ch, int slave) {
     if (s_cd.present)
-        return false; /* the first one found */
+        return false;
     const ata_channel_t *c = &s_chan[ch];
     outb(c->base + ATA_REG_DRIVE, slave ? 0xB0 : 0xA0);
     delay400(c);
-    /* after the failed IDENTIFY (or a reset) an ATAPI drive shows
-     * 14h EBh in the cylinder registers */
     if (inb(c->base + ATA_REG_LBA_MID) != 0x14 ||
         inb(c->base + ATA_REG_LBA_HI) != 0xEB)
         return false;
-    outb(c->base + ATA_REG_COMMAND, 0xA1); /* IDENTIFY PACKET DEVICE */
+    outb(c->base + ATA_REG_COMMAND, 0xA1);
     delay400(c);
     uint8_t st;
     if (!cd_wait(c, 2000, &st) || !(st & ATA_SR_DRQ))
@@ -672,6 +685,6 @@ cd_audio_t cd_audio_status(uint32_t *lba) {
 }
 
 bool cd_eject(void) {
-    uint8_t pkt[12] = {0x1B, 0, 0, 0, 0x02}; /* START STOP UNIT: eject */
+    uint8_t pkt[12] = {0x1B, 0, 0, 0, 0x02};
     return cd_packet(pkt, NULL, 0, 5000) >= 0;
 }

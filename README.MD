@@ -498,13 +498,16 @@ Known limitations
   writing outside their own memory, but they are not separate processes.
 - **File systems**: FAT12 and FAT16 only. No FAT32, NTFS or ext2. One
   partition of up to 2 GB per disk. Setup puts it at sector 63.
-- **Disks**: IDE/ATA hard disks only (PIO, no DMA), at most 2 used (HDA,
-  HDB). No SCSI, SATA (AHCI) or USB. Floppies: 160 KB to 2.88 MB (5.25"
-  160/180/320/360 KB, 1.2 MB and 720 KB; 3.5" 720 KB, 1.44 MB, 2.88 MB),
-  no DMF or XDF. A
-  floppy put in is read when its drive is opened, not by itself; drives
-  without a disk change line (some old 5.25" ones) don't notice a disk
-  taken out either.
+- **Disks**: IDE/ATA hard disks (PIO, no DMA), at most 2 used (HDA, HDB).
+  **SATA on an AHCI controller is experimental**: it is for testing only
+  until it is known to boot on a real machine. It is being tried on an
+  Intel Core i5-6500 (Skylake), the oldest PC I have. Needs BIOS/CSM
+  (legacy) boot and the SATA mode set to AHCI; no ATAPI over AHCI. Needs to be
+  tried with a spare disk, not one that holds real data. No SCSI or USB.
+  Floppies: 160 KB to 2.88 MB (5.25" 160/180/320/360 KB, 1.2 MB and 720 KB;
+  3.5" 720 KB, 1.44 MB, 2.88 MB), no DMF or XDF. A floppy put in is read
+  when its drive is opened, not by itself; drives without a disk change
+  line (some old 5.25" ones) don't notice a disk taken out either.
 - **CD-ROM**: read only (no burning), the first ATAPI drive only, data
   discs in ISO 9660 / Joliet (no UDF, no Rock Ridge, no multisession: the
   first session only). Audio CDs play through the drive's audio cable

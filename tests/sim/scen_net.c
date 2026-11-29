@@ -1345,35 +1345,33 @@ static int web_test(void) {
     sim_key(0x1C);
     web_frames(2);
 
-    /* a file that isn't a page: straight into /DOWNLOAD, no questions */
-    fs_delete("/DOWNLOAD/file.zip");
+    fs_delete("/DOWNLOADS/file.zip");
     wv_address(s, "http://frogfind.com/file.zip");
     web_frames(60);
     T("a file: no dialog", wm_focused_window() == w);
     {
         fat_file_t ff;
         char got[16] = {0};
-        bool there = fs_open("/DOWNLOAD/file.zip", &ff);
+        bool there = fs_open("/DOWNLOADS/file.zip", &ff);
         if (there) {
             fs_read(&ff, got, 11);
             fs_close(&ff);
         }
         snprintf(b, sizeof b, "    %s\n", s->line);
         wr(1, b);
-        T("... saved in /DOWNLOAD, as it came",
+        T("... saved in /DOWNLOADS, as it came",
           there && !memcmp(got, "PK\x03\x04zipdata", 11) &&
-              strstr(s->line, "Saved /DOWNLOAD/file.zip"));
+              strstr(s->line, "Saved /DOWNLOADS/file.zip"));
     }
     wv_address(s, "http://frogfind.com/file.zip");
     web_frames(60);
     {
         dir_entry_t de;
         T("... again: a name of its own",
-          fs_find("/DOWNLOAD/file (2).zip", &de));
+          fs_find("/DOWNLOADS/file (2).zip", &de));
     }
-    fs_delete("/DOWNLOAD/file (2).zip");
+    fs_delete("/DOWNLOADS/file (2).zip");
 
-    /* a web page can't reach the disk (pictures, links, redirects) */
     fs_mkdir("/WEB");
     {
         static uint8_t g[16384];
@@ -1541,8 +1539,8 @@ static int web_files_test(void) {
     sim_shot("wv_listing");
     int big = link_named(s, "/files/big.bin");
 
-    /* a big file: into /DOWNLOAD as it comes */
-    fs_rm_rf("/DOWNLOAD");
+    /* a big file: into /DOWNLOADS as it comes */
+    fs_rm_rf("/DOWNLOADS");
     wv_click(s, wv_item(s, IT_TEXT, -1, big));
     web_frames(6);
     T("a file (200 KB): downloading, named as it is",
@@ -1557,12 +1555,12 @@ static int web_files_test(void) {
     dl_wait(s);
     snprintf(b, sizeof b, "    %s\n", s->line);
     wr(1, b);
-    uint32_t got = file_size("/DOWNLOAD/big.bin");
+    uint32_t got = file_size("/DOWNLOADS/big.bin");
     bool same = got == 200 * 1024;
     if (same) {
         static uint8_t chk[4096];
         fat_file_t ff;
-        fs_open("/DOWNLOAD/big.bin", &ff);
+        fs_open("/DOWNLOADS/big.bin", &ff);
         for (int k = 0; k < 200 * 1024 && same; k += 4096) {
             fs_read(&ff, chk, 4096);
             for (int j = 0; j < 4096; j++)
@@ -1571,7 +1569,7 @@ static int web_files_test(void) {
         fs_close(&ff);
     }
     T("... saved whole (200 KB, more than a page can be), byte for byte",
-      same && strstr(s->line, "Saved /DOWNLOAD/big.bin (200 KB)"));
+      same && strstr(s->line, "Saved /DOWNLOADS/big.bin (200 KB)"));
 
     /* nginx's listing; a file in it */
     wv_address(s, "http://frogfind.com/files/old/");
@@ -1649,7 +1647,7 @@ static int web_files_test(void) {
     web_frames(20);
     T("a file (type 9): a download", !strcmp(s->dl_name, "prog.zip"));
     dl_wait(s);
-    T("... saved", file_size("/DOWNLOAD/prog.zip") == 13);
+    T("... saved", file_size("/DOWNLOADS/prog.zip") == 13);
 
     /* FTP: the OS's own server */
     fs_mkdir("/PUB");
@@ -1692,10 +1690,10 @@ static int web_files_test(void) {
     snprintf(b, sizeof b, "    %s\n", s->line);
     wr(1, b);
     {
-        bool same = file_size("/DOWNLOAD/DATA.BIN") == 60000;
+        bool same = file_size("/DOWNLOADS/DATA.BIN") == 60000;
         static uint8_t d[60000];
         fat_file_t ff;
-        if (same && fs_open("/DOWNLOAD/DATA.BIN", &ff)) {
+        if (same && fs_open("/DOWNLOADS/DATA.BIN", &ff)) {
             fs_read(&ff, d, sizeof d);
             fs_close(&ff);
             for (int k = 0; k < 60000 && same; k++)
@@ -1716,7 +1714,7 @@ static int web_files_test(void) {
     T("closed", !wv_window());
     app_prefs_set("WorldView", "Home", "");
     fs_rm_rf("/PUB");
-    fs_rm_rf("/DOWNLOAD");
+    fs_rm_rf("/DOWNLOADS");
     return fails;
 }
 
@@ -1756,7 +1754,7 @@ static int web_lists_test(void) {
     fs_delete("/PREFS/WVBOOK.TXT");
     fs_delete("/PREFS/WVHIST.TXT");
     fs_delete("/PREFS/WVDOWN.TXT");
-    fs_rm_rf("/DOWNLOAD");
+    fs_rm_rf("/DOWNLOADS");
 
     /* frames: a link each (nested ones too), no "get Netscape" */
     sim_launch("World View");
@@ -1857,20 +1855,21 @@ static int web_lists_test(void) {
     s = wv_wait();
     T("Downloads (Ctrl+J): the file, where it is",
       !strcmp(s->url, "about:downloads") && page_has(s, "file.zip") &&
-          page_has(s, "/DOWNLOAD/file.zip"));
+          page_has(s, "/DOWNLOADS/file.zip"));
     sim_shot("wv_downloads");
     T("... Show in FileF", press(s, "Show in FileF", 0));
     web_frames(3);
     window *ff = wm_focused_window();
     snprintf(b, sizeof b, "    in front: %s\n", ff ? ff->title : "-");
     wr(1, b);
-    T("... FileF at /DOWNLOAD", ff && ff != w && strstr(ff->title, "DOWNLOAD"));
+    T("... FileF at /DOWNLOADS",
+      ff && ff != w && strstr(ff->title, "DOWNLOAD"));
     sim_shot("wv_reveal");
     if (ff && ff != w)
         wm_close(ff);
     web_frames(3);
     wm_focus(w);
-    fs_delete("/DOWNLOAD/file.zip");
+    fs_delete("/DOWNLOADS/file.zip");
     run_menu(w, "Reload");
     s = wv_wait();
     T("... the file deleted: says so, no buttons for it",
@@ -1889,7 +1888,7 @@ static int web_lists_test(void) {
           links_to(s, "http://frogfind.com/slow.bin"));
     {
         dir_entry_t de;
-        T("... its half a file deleted", !fs_find("/DOWNLOAD/slow.bin", &de));
+        T("... its half a file deleted", !fs_find("/DOWNLOADS/slow.bin", &de));
     }
     T("... Remove from List", press(s, "Remove from List", 0));
     s = wv_wait();
@@ -1911,12 +1910,12 @@ static int web_lists_test(void) {
     s = wv_wait();
     T("... it ended: the page shows it saved",
       !strcmp(s->url, "about:downloads") && !page_has(s, "Downloading") &&
-          page_has(s, "/DOWNLOAD/slow.bin"));
+          page_has(s, "/DOWNLOADS/slow.bin"));
 
     wm_close(w);
     web_frames(5);
     app_prefs_set("WorldView", "Home", "");
-    fs_rm_rf("/DOWNLOAD");
+    fs_rm_rf("/DOWNLOADS");
     fs_delete("/PREFS/WVBOOK.TXT");
     fs_delete("/PREFS/WVHIST.TXT");
     fs_delete("/PREFS/WVDOWN.TXT");
