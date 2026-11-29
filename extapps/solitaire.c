@@ -5,7 +5,6 @@
 
 #include "extapps/shim.h"
 
-#define STATUS_H 12
 #define MAXC 104 /* cards in a pile, at most */
 #define NPILES 24
 #define UNDO_MAX 1200

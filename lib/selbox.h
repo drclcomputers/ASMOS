@@ -31,7 +31,6 @@ typedef struct {
     int x, y, w, h;   /* where: (x, y) its top left, w x h (at least 1) */
     int grip;         /* how near an edge grabs it (0: 2 units) */
     int min_w, min_h; /* (0: 1) */
-    /* while dragging (selbox_down to selbox_up) */
     bool dragging;
     sb_part_t part;     /* what was grabbed (SB_NONE: making) */
     bool making;        /* a new one being dragged out */

@@ -3,20 +3,6 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-/* World View: a web browser for the web that old machines can still read
- * (FrogFind, 68k.news, plain HTTP sites, or anything through a proxy that
- * does the HTTPS). HTML 3.2-ish: text, links, headings, lists, forms,
- * GIF, BMP and JPEG pictures. No scripts, no style sheets.
- *
- *   http.c   URLs, and HTTP without waiting (one step a frame)
- *   proto.c  gopher:// and ftp:// the same way; their menus and folder
- *            listings made into pages
- *   text.c   characters (UTF-8, Windows-1252, entities -> the code page),
- *            fonts: measuring, and drawing twice as big
- *   html.c   the page: parsed and laid out to the window's width
- *   image.c  GIF, BMP, JPEG -> the screen's colours, made to fit
- *   main.c   the window: toolbar, address, page, history, settings */
-
 #ifndef WV_H
 #define WV_H
 
@@ -52,16 +38,11 @@ typedef struct {
 } wv_url_t;
 
 bool url_split(const char *url, wv_url_t *u);
-/* rel (a link, a form's action) against base: an absolute URL */
 void url_join(const char *base, const char *rel, char *out, int sz);
-/* application/x-www-form-urlencoded: bytes in the code page go out as
- * UTF-8; returns the length (out is cut at sz) */
 int url_encode(const char *in, char *out, int sz);
-/* %xx (and '+' for a space, if plus) back to bytes, in place */
 void url_decode(char *s, bool plus);
 
 // fetching (http.c): fetch_step every frame until DONE or FAILED
-
 enum { F_IDLE, F_DNS, F_CONNECT, F_SEND, F_RECV, F_DONE, F_FAILED };
 
 typedef struct {
@@ -75,7 +56,7 @@ typedef struct {
     int req_len, req_sent;
     char *post; /* a form's body (POST), or NULL */
     int post_len;
-    /* the answer */
+
     char head[2048];
     int head_len;
     bool head_done;
@@ -84,7 +65,7 @@ typedef struct {
     char charset[24]; /* from Content-Type, or "" */
     char location[WV_URL];
     bool chunked;
-    int32_t clen; /* -1: until the end */
+    int32_t clen;
     int chunk_left, chunk_st;
     char chunk_line[20];
     int chunk_line_len;
@@ -94,9 +75,7 @@ typedef struct {
     int redirects;
     char err[96];
     int scheme; /* SCH_ */
-    /* a download: what isn't a page stops at DL_HOLD bytes until it has
-     * a file (fetch_save_to), then goes on into the file, as long as it
-     * is */
+
     bool may_download; /* (the page's fetch: may turn into one) */
     bool save_any;     /* Save Link As: whatever it is (kept by begin) */
     bool download;
@@ -122,14 +101,9 @@ extern wv_net_cfg_t g_wv_net;
 void fetch_start(wv_fetch_t *f, const char *url, const char *post, int post_len,
                  uint32_t max);
 int fetch_step(wv_fetch_t *f);
-void fetch_free(wv_fetch_t *f); /* (stops it, if it runs) */
-/* what it is doing, for the status line */
+void fetch_free(wv_fetch_t *f);
 void fetch_status(const wv_fetch_t *f, char *out, int sz);
-/* a download: into this file (made new); false: it can't be made */
 bool fetch_save_to(wv_fetch_t *f, const char *path);
-
-// a page being written (proto.c): grows as it goes; p NULL if memory
-// ran out
 
 typedef struct {
     char *p;
@@ -148,38 +122,27 @@ void bput_url(buf_t *b, const char *s, int n);  /* what would break: %xx */
 #define WV_VISITS "/PREFS/WVHIST.TXT"
 #define WV_DOWNLOADS "/PREFS/WVDOWN.TXT"
 
-/* false: it was there already */
 bool list_bookmark(const char *url, const char *title);
 void list_visit(const char *url, const char *title);
-/* a download that ended: 'D' done, 'F' failed (why), 'S' stopped */
 void list_download(char state, const char *path, const char *url, uint32_t size,
                    const char *why);
 char *list_page(const char *url, uint32_t *len, char *show_at, int sz);
 
-/* main.c, for the downloads page: the one going on (NULL: none), and
- * stopping it */
 const wv_fetch_t *wv_download(const char **name);
 void wv_download_stop(void);
 
 // gopher and ftp (proto.c), used by http.c
-
 void fetch_keep(wv_fetch_t *f, const uint8_t *b, uint32_t n);
 void fetch_fail(wv_fetch_t *f, const char *why);
-void fetch_headed(wv_fetch_t *f); /* what it is: known */
-/* the request for a gopher URL (selector, tab, query); false: a search
- * with no words yet (then f->body is a page asking for them) */
+void fetch_headed(wv_fetch_t *f);
 bool gopher_request(wv_fetch_t *f, const wv_url_t *u, char *out, int sz);
-void gopher_done(wv_fetch_t *f); /* a menu: made a page */
-/* about:name?query: World View's own pages (bookmarks, history,
- * downloads), made by main.c: the HTML (kmalloc'd), *len its length; the
- * URL it is shown at (the query, an action, done and dropped) into
- * show_at. NULL: no such page */
+void gopher_done(wv_fetch_t *f);
 extern char *(*g_wv_about)(const char *url, uint32_t *len, char *show_at,
                            int sz);
 
 /* the type of a file, by its name ("text/html", "image/gif"...) */
 const char *wv_ctype(const char *path);
-void ftp_begin(wv_fetch_t *f); /* (connected) */
+void ftp_begin(wv_fetch_t *f);
 void ftp_step(wv_fetch_t *f);
 void ftp_free(wv_fetch_t *f);
 

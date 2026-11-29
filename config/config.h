@@ -6,7 +6,7 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
-#define VER "3.9.3"
+#define VER "3.9.4"
 
 extern int g_screen_width;
 extern int g_screen_height;

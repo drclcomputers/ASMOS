@@ -276,7 +276,7 @@ static void hexview_init(void *state) {
         ctl_custom(s->win, 2, 2, cw - 14, ch - 18, paint, on_view,
                    CS_BORDER | CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
     ctl_set_colors(s->view, 0xFF, BLACK);
-    s->vsb = ctl_vscroll(s->win, cw - 10, 2, ch - 18, on_scroll);
+    s->vsb = ctl_vscroll(s->win, cw - SCROLLBAR_W, 2, ch - 18, on_scroll);
     ctl_style_add(s->vsb, CS_ANCHOR_RIGHT | CS_STRETCH_H);
     s->status = ctl_status(s->win, "");
     s->rows_vis = 18;

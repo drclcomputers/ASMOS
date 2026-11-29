@@ -11,7 +11,6 @@
 #include "ui/uifont.h"
 
 #define ROW_H 9
-#define SB_W 8
 
 static uint8_t bgc_or(const control *c, uint8_t d) {
     return c->bg != 0xFF ? c->bg : d;
@@ -422,7 +421,7 @@ void tree_draw(control *c) {
     rebuild(t);
     int rows = rows_of(c);
     bool sb = t->nvis > rows;
-    int iw = c->aw - 4 - (sb ? SB_W : 0);
+    int iw = c->aw - 4 - (sb ? SCROLLBAR_W : 0);
     bool icons = (c->style & TS_FOLDERS) != 0;
     clip_push(c->ax + 2, c->ay + 2, iw, c->ah - 4);
     for (int r = 0; r < rows && c->top + r < t->nvis; r++) {
@@ -447,8 +446,8 @@ void tree_draw(control *c) {
     }
     clip_pop();
     if (sb)
-        sb_draw(c->ax + c->aw - 2 - SB_W, c->ay + 2, c->ah - 4, true, c->top,
-                t->nvis - rows, rows);
+        sb_draw(c->ax + c->aw - 2 - SCROLLBAR_W, c->ay + 2, c->ah - 4, true,
+                c->top, t->nvis - rows, rows);
     if (c->focused && c->sel < 0)
         th_focus(c->ax + 2, c->ay + 2, iw, c->ah - 4);
 }
@@ -477,8 +476,8 @@ void tree_mouse(control *c, int mx, int my, bool down, bool dbl) {
                               false, &part);
             ensure_visible(c);
         } else if (t->sb_part == 1 || t->sb_part == 2) {
-            int top = sb_mouse_repeat(my - 2, c->ah - 4, c->top,
-                                      t->nvis - rows, t->sb_part);
+            int top = sb_mouse_repeat(my - 2, c->ah - 4, c->top, t->nvis - rows,
+                                      t->sb_part);
             if (top != c->top) {
                 c->top = top;
                 ensure_visible(c);
@@ -487,7 +486,7 @@ void tree_mouse(control *c, int mx, int my, bool down, bool dbl) {
         return;
     }
     t->sb_part = 0;
-    if (sb && mx >= c->aw - 2 - SB_W) {
+    if (sb && mx >= c->aw - 2 - SCROLLBAR_W) {
         c->top = sb_mouse(my - 2, c->ah - 4, c->top, t->nvis - rows, rows, true,
                           &t->sb_part);
         ensure_visible(c);
@@ -596,7 +595,7 @@ void tree_select_at(control *c, int mx, int my) {
     if (!t)
         return;
     rebuild(t);
-    if (t->nvis > rows_of(c) && mx >= c->aw - 2 - SB_W)
+    if (t->nvis > rows_of(c) && mx >= c->aw - 2 - SCROLLBAR_W)
         return;
     int k = c->top + (my - 2) / ROW_H;
     if (my >= 2 && k < t->nvis)

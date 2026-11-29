@@ -37,13 +37,6 @@ static int s_drag_part;
 static uint32_t s_sb_repeat_t;
 static bool s_sb_repeat_first;
 
-/* (a double-click's time: the mouse settings, drivers/mousemove.h) */
-#define DBLCLICK_MS mouse_dblclick_ms()
-#define SB_W 8 /* built-in scrollbar width */
-#define SB_REPEAT_DELAY_MS 400
-#define SB_REPEAT_MS 80
-#define POPUP_ROWS 8
-
 // small helpers
 
 void win_client_rect(const window *w, int *x, int *y, int *cw, int *ch) {
@@ -116,16 +109,13 @@ static void call_handler(void *c, void *ev) {
 void ctl_invoke(control *c, int ev) {
     if (!c || !c->handler)
         return;
-    /* lazy redraw: a handler can change anything its app shows. Moves
-     * (painting with the button held) redraw that app's windows; clicks,
-     * changes and the rest redraw the scene. */
     if (ev == EV_MOUSEMOVE)
         wm_invalidate_app(c->win);
     else
         wm_invalidate_all();
     if (g_ctl_invoke_hook && c->win && c->win->dyn_state)
         g_ctl_invoke_hook(c, ev);
-    else /* built-in apps run guarded too (os.h) */
+    else
         os_guard_call(os_instance_of_window(c->win), call_handler, c,
                       (void *)(uintptr_t)ev, "a control handler");
 }
@@ -272,8 +262,8 @@ typedef struct {
 } sb_geo_t;
 
 static void sb_geo(int len, int value, int max, int page, sb_geo_t *g) {
-    g->track0 = SB_W;
-    g->track_len = len - 2 * SB_W;
+    g->track0 = SCROLLBAR_W;
+    g->track_len = len - 2 * SCROLLBAR_W;
     if (g->track_len < 4)
         g->track_len = 4;
     int total = max + page;
@@ -293,22 +283,22 @@ static void sb_geo(int len, int value, int max, int page, sb_geo_t *g) {
 void sb_draw(int x, int y, int len, bool vert, int value, int max, int page) {
     sb_geo_t g;
     sb_geo(len, value, max, page, &g);
-    int w = vert ? SB_W : len, h = vert ? len : SB_W;
+    int w = vert ? SCROLLBAR_W : len, h = vert ? len : SCROLLBAR_W;
     fill_rect(x, y, w, h, TH_SHADOW);
     if (vert) {
-        th_raised(x, y, SB_W, SB_W, TH_FACE);
-        arrow(x + SB_W / 2 - 1, y + SB_W / 2 - 1, 0, BLACK);
-        th_raised(x, y + len - SB_W, SB_W, SB_W, TH_FACE);
-        arrow(x + SB_W / 2 - 1, y + len - SB_W / 2 - 1, 1, BLACK);
+        th_raised(x, y, SCROLLBAR_W, SCROLLBAR_W, TH_FACE);
+        arrow(x + SCROLLBAR_W / 2, y + SCROLLBAR_W / 2, 0, BLACK);
+        th_raised(x, y + len - SCROLLBAR_W, SCROLLBAR_W, SCROLLBAR_W, TH_FACE);
+        arrow(x + SCROLLBAR_W / 2, y + len - SCROLLBAR_W / 2 - 1, 1, BLACK);
         if (max > 0)
-            th_raised(x, y + g.pos, SB_W, g.len, TH_FACE);
+            th_raised(x, y + g.pos, SCROLLBAR_W, g.len, TH_FACE);
     } else {
-        th_raised(x, y, SB_W, SB_W, TH_FACE);
-        arrow(x + SB_W / 2 - 1, y + SB_W / 2 - 1, 2, BLACK);
-        th_raised(x + len - SB_W, y, SB_W, SB_W, TH_FACE);
-        arrow(x + len - SB_W / 2 - 1, y + SB_W / 2 - 1, 3, BLACK);
+        th_raised(x, y, SCROLLBAR_W, SCROLLBAR_W, TH_FACE);
+        arrow(x + SCROLLBAR_W / 2, y + SCROLLBAR_W / 2, 2, BLACK);
+        th_raised(x + len - SCROLLBAR_W, y, SCROLLBAR_W, SCROLLBAR_W, TH_FACE);
+        arrow(x + len - SCROLLBAR_W / 2 - 1, y + SCROLLBAR_W / 2, 3, BLACK);
         if (max > 0)
-            th_raised(x + g.pos, y, g.len, SB_W, TH_FACE);
+            th_raised(x + g.pos, y, g.len, SCROLLBAR_W, TH_FACE);
     }
 }
 
@@ -321,9 +311,9 @@ int sb_mouse(int along, int len, int value, int max, int page, bool down,
     if (down) {
         s_sb_repeat_t = time_millis();
         s_sb_repeat_first = true;
-        if (along < SB_W)
+        if (along < SCROLLBAR_W)
             *part = 1;
-        else if (along >= len - SB_W)
+        else if (along >= len - SCROLLBAR_W)
             *part = 2;
         else if (along < g.pos)
             *part = 3;
@@ -368,7 +358,7 @@ int sb_mouse(int along, int len, int value, int max, int page, bool down,
 
 int sb_mouse_repeat(int along, int len, int value, int max, int part) {
     if ((part != 1 && part != 2) ||
-        (part == 1 ? along >= SB_W : along < len - SB_W))
+        (part == 1 ? along >= SCROLLBAR_W : along < len - SCROLLBAR_W))
         return value;
 
     uint32_t now = time_millis();
@@ -411,7 +401,6 @@ control *ctl_create(window *w, ctl_type type, int x, int y, int cw, int ch,
     int wx, wy;
     win_client_rect(w, &wx, &wy, &c->base_cw, &c->base_ch);
     set_text_raw(c, text ? text : "");
-    /* append (creation order = tab order = paint order) */
     control **pp = &w->controls;
     while (*pp)
         pp = &(*pp)->next;
@@ -424,8 +413,6 @@ control *ctl_label(window *w, int x, int y, int cw, int ch, const char *text,
                    uint32_t style) {
     return ctl_create(w, CTL_LABEL, x, y, cw, ch, text, style, NULL);
 }
-
-#define STATUS_H 11
 
 control *ctl_status(window *w, const char *text) {
     int x, y, cw, ch;
@@ -472,14 +459,14 @@ control *ctl_combo(window *w, int x, int y, int cw, ctl_handler h) {
 }
 
 control *ctl_vscroll(window *w, int x, int y, int ch, ctl_handler h) {
-    control *c = ctl_create(w, CTL_VSCROLL, x, y, SB_W, ch, "", 0, h);
+    control *c = ctl_create(w, CTL_VSCROLL, x, y, SCROLLBAR_W, ch, "", 0, h);
     if (c)
         c->page = 1;
     return c;
 }
 
 control *ctl_hscroll(window *w, int x, int y, int cw, ctl_handler h) {
-    control *c = ctl_create(w, CTL_HSCROLL, x, y, cw, SB_W, "", 0, h);
+    control *c = ctl_create(w, CTL_HSCROLL, x, y, cw, SCROLLBAR_W, "", 0, h);
     if (c)
         c->page = 1;
     return c;
@@ -992,7 +979,7 @@ static void draw_label(control *c) {
 
 /* Sunken text field; the resize grip's corner is left free. */
 static void draw_status(control *c) {
-    int grip = (c->win && c->win->resizable) ? RESIZE_BUTTON + 2 : 0;
+    int grip = (c->win && c->win->resizable) ? RESIZE_BUTTON + 1 : 0;
     int fw = c->aw - grip;
     fill_rect(c->ax, c->ay, c->aw, c->ah, TH_FACE);
     th_sunken(c->ax + 1, c->ay + 1, fw - 1, c->ah - 1,
@@ -1001,9 +988,9 @@ static void draw_status(control *c) {
     int n = tab ? (int)(tab - c->text) : (int)strlen(c->text);
     int font = UI_FONT_SMALL;
     int y = c->ay + (c->ah - 6) / 2 + 1;
-    int room = fw - 8; /* pixels */
+    int room = fw - 8;
     uint8_t col = fgc(c, TH_TEXT);
-    if (tab) { /* right part first: the left part gets what is left */
+    if (tab) {
         int rn = text_fit(tab + 1, room, font);
         int rw = text_width_n(tab + 1, rn, font);
         draw_text_n(c->ax + fw - 3 - rw, y, tab + 1, rn, col, font);
@@ -1077,7 +1064,7 @@ static void draw_list(control *c) {
     int rows = list_rows(c);
     int n = c->count - first;
     bool sb = n > rows;
-    int iw = c->aw - 4 - (sb ? SB_W : 0);
+    int iw = c->aw - 4 - (sb ? SCROLLBAR_W : 0);
     int y = c->ay + 2;
     if (first && c->count > 0) {
         fill_rect(c->ax + 2, y, iw, TH_LINE_H, TH_FACE);
@@ -1102,8 +1089,8 @@ static void draw_list(control *c) {
     }
     clip_pop();
     if (sb)
-        sb_draw(c->ax + c->aw - 2 - SB_W, c->ay + 2, c->ah - 4, true, c->top,
-                n - rows, rows);
+        sb_draw(c->ax + c->aw - 2 - SCROLLBAR_W, c->ay + 2, c->ah - 4, true,
+                c->top, n - rows, rows);
     if (c->focused && c->sel < 0)
         th_focus(c->ax + 2, c->ay + 2, iw, c->ah - 4);
 }
@@ -1446,7 +1433,7 @@ static void mouse_down(control *c) {
         int first = (c->style & LBS_HEADER) ? 1 : 0;
         int rows = list_rows(c);
         int n = c->count - first;
-        if (n > rows && mx >= c->aw - 2 - SB_W) {
+        if (n > rows && mx >= c->aw - 2 - SCROLLBAR_W) {
             int top = sb_mouse(my - 2, c->ah - 4, c->top, n - rows, rows, true,
                                &s_drag_part);
             list_scroll_to(c, top);
@@ -2042,7 +2029,7 @@ static void context_menu(control *c) {
         int ry = c->my - 2 - (first ? TH_LINE_H + 1 : 0);
         int i = first + c->top + (ry < 0 ? -1 : ry / TH_LINE_H);
         if (ry >= 0 && i < c->count && i != c->sel &&
-            c->mx < c->aw - 2 - SB_W) {
+            c->mx < c->aw - 2 - SCROLLBAR_W) {
             c->sel = i;
             list_ensure_visible(c);
             ctl_invoke(c, EV_CHANGE); /* may destroy c */

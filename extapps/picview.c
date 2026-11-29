@@ -16,8 +16,6 @@
 #define BG DARK_GRAY /* around the picture, and where it isn't read yet */
 #define SLICE_MS 25  /* reading, each frame */
 #define STEP 16      /* an arrow key moves this many pixels */
-#define SB 8         /* a scroll bar's width (ui/controls.c) */
-#define STATUS 11    /* the status line (ui/controls.c) */
 #define FILE_MAX (2048u * 1024u) /* a GIF or JPEG file, at most */
 #define PIX_MAX (1280u * 1024u)  /* its pixels, at most (else smaller) */
 
@@ -443,15 +441,18 @@ static void picview_init(void *state) {
     s->win->min_h = 80;
     int cx, cy, cw, ch;
     win_client_rect(s->win, &cx, &cy, &cw, &ch);
-    s->view = ctl_custom(s->win, 0, 0, cw - SB, ch - STATUS - SB, paint_view,
-                         on_view, CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
-    s->vsb = ctl_vscroll(s->win, cw - SB, 0, ch - STATUS - SB, on_scroll);
+    s->view = ctl_custom(s->win, 0, 0, cw - SCROLLBAR_W,
+                         ch - STATUS_H - SCROLLBAR_W, paint_view, on_view,
+                         CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
+    s->vsb = ctl_vscroll(s->win, cw - SCROLLBAR_W, 0,
+                         ch - STATUS_H - SCROLLBAR_W, on_scroll);
     ctl_style_add(s->vsb, CS_ANCHOR_RIGHT | CS_STRETCH_H);
-    s->hsb = ctl_hscroll(s->win, 0, ch - STATUS - SB, cw - SB - 2, on_scroll);
+    s->hsb = ctl_hscroll(s->win, 0, ch - STATUS_H - SCROLLBAR_W,
+                         cw - SCROLLBAR_W, on_scroll);
     ctl_style_add(s->hsb, CS_ANCHOR_BOTTOM | CS_STRETCH_W);
     s->status = ctl_status(s->win, "");
-    s->vw = cw - SB;
-    s->vh = ch - STATUS - SB;
+    s->vw = cw - SCROLLBAR_W;
+    s->vh = ch - STATUS_H - SCROLLBAR_W;
 
     /* the screen's colours: 256 less the 8 custom ones, or 16 */
     int n = A->screen_palette(s->pal, 256);

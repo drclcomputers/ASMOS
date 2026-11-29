@@ -547,9 +547,9 @@ static void help_init(void *state) {
     s->tree =
         ctl_tree(w, 2, 2, TREE_W, ch - 4, TS_FOLDERS | CS_STRETCH_H, on_tree);
     s->view = ctl_custom(
-        w, TREE_W + 4, 2, cw - TREE_W - 16, ch - 4, paint_view, on_view,
-        CS_BORDER | CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
-    s->sb = ctl_vscroll(w, cw - 10, 2, ch - 11, on_sb);
+        w, TREE_W + 4, 2, cw - TREE_W - SCROLLBAR_W - 4, ch - 4, paint_view,
+        on_view, CS_BORDER | CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
+    s->sb = ctl_vscroll(w, cw - SCROLLBAR_W, 2, ch - STATUS_H - 2, on_sb);
     ctl_style_add(s->sb, CS_ANCHOR_RIGHT | CS_STRETCH_H | CS_NOFOCUS);
     menu *m = window_add_menu(w, "File");
     menu_add_item(m, "Delete Page", m_delete);

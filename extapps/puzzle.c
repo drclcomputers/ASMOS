@@ -190,10 +190,10 @@ static void menu_about(void) {
 static void puzzle_init(void *state) {
     puzzle_state_t *s = state;
     int cw = BOARD + 8, ch = BOARD + 8 + 16;
-    s->win = app_window(s, "Puzzle", 40, 40, cw + 2, ch + 17, DARK_GRAY, 0);
+    s->win = app_window(s, "Puzzle", 40, 40, cw + 2, ch + 12, DARK_GRAY, 0);
     if (!s->win)
         return;
-    s->win->lazy_custom = true; /* the board only changes in its handler */
+    s->win->lazy_custom = true;
     s->view = ctl_custom(s->win, 0, 0, cw, BOARD + 8, paint, on_view,
                          CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
     s->status = ctl_status(s->win, "");

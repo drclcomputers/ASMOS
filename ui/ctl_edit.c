@@ -18,7 +18,6 @@
 #include "os/clipboard.h"
 #include "ui/window.h"
 
-#define SB_W 8
 #define PAD 3
 #define MULTI_DEFAULT_MAX 65535
 #define SINGLE_DEFAULT_MAX 255
@@ -87,7 +86,7 @@ static bool has_vsb(const control *c) {
     return multi(c) && edit_line_count(c) > rows_of(c);
 }
 static int cols_of(const control *c) {
-    int w = c->aw - 2 * PAD - (has_vsb(c) ? SB_W : 0);
+    int w = c->aw - 2 * PAD - (has_vsb(c) ? SCROLLBAR_W : 0);
     int n = w / cw_of(c);
     return n < 1 ? 1 : n;
 }
@@ -498,7 +497,7 @@ bool edit_key(control *c) {
 void edit_mouse(control *c, int mx, int my, bool down, bool dbl) {
     s_last_activity = time_millis();
     if (multi(c) && has_vsb(c) &&
-        (mx >= c->aw - 2 - SB_W || (!down && s_sb_part))) {
+        (mx >= c->aw - 2 - SCROLLBAR_W || (!down && s_sb_part))) {
         int rows = rows_of(c);
         int max = edit_line_count(c) - rows;
         if (down)
@@ -544,8 +543,7 @@ void edit_mouse(control *c, int mx, int my, bool down, bool dbl) {
 }
 
 void edit_mouse_repeat(control *c, int my) {
-    if (!multi(c) || !has_vsb(c) ||
-        (s_sb_part != 1 && s_sb_part != 2))
+    if (!multi(c) || !has_vsb(c) || (s_sb_part != 1 && s_sb_part != 2))
         return;
     int rows = rows_of(c);
     int max = edit_line_count(c) - rows;
@@ -575,7 +573,7 @@ void edit_draw(control *c) {
     edit_fix_scroll(c);
 
     bool sb = has_vsb(c);
-    int iw = c->aw - 2 * PAD - (sb ? SB_W : 0);
+    int iw = c->aw - 2 * PAD - (sb ? SCROLLBAR_W : 0);
     int rows = multi(c) ? rows_of(c) : 1;
     int a, b;
     sel_range(c, &a, &b);
@@ -609,9 +607,9 @@ void edit_draw(control *c) {
                     ch = ' ';
                 if (in_sel) {
                     fill_rect(x - 1, y, cw_of(c), TH_LINE_H, TH_SEL_BG);
-                    draw_char(x, y + 1, ch, TH_SEL_FG, font_of(c));
+                    draw_char(x, y + 2, ch, TH_SEL_FG, font_of(c));
                 } else {
-                    draw_char(x, y + 1, ch, fg, font_of(c));
+                    draw_char(x, y + 2, ch, fg, font_of(c));
                 }
             } else if (in_sel && multi(c) && i < b) {
                 fill_rect(x - 1, y, 3, TH_LINE_H, TH_SEL_BG); /* newline */
@@ -625,7 +623,7 @@ void edit_draw(control *c) {
     }
     clip_pop();
     if (sb)
-        sb_draw(c->ax + c->aw - 2 - SB_W, c->ay + 2, c->ah - 4, true,
+        sb_draw(c->ax + c->aw - 2 - SCROLLBAR_W, c->ay + 2, c->ah - 4, true,
                 c->scroll_y, edit_line_count(c) - rows, rows);
 }
 

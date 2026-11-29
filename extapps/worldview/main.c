@@ -3,30 +3,17 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-/* World View's window: Back, Forward, Reload, Stop, Home and the address
- * on top, the page under them with its scroll bar, what is going on in
- * the status line. A page is fetched, laid out, then its pictures are
- * fetched one after another, each put in when it comes. Links: the hand
- * over them, their address in the status line. Forms: click a field and
- * type; Enter (or its button) sends it. Options: the home page, a proxy
- * (for https:// and the modern web), pictures on or off. gopher:// and
- * ftp:// too: their menus and folders as pages. What isn't a page is a
- * download: it asks where, and goes on beside the pages. A right-click
- * on a link or a picture: open it, save it, copy its address. */
-
 #include "extapps/worldview/wv.h"
 
-#define DL_DIR "/DOWNLOAD" /* where downloads go */
+#define DL_DIR "/DOWNLOADS"
 
 app_descriptor worldview_app;
-static wv_state_t *S; /* (the one running: menus, dialogs) */
+static wv_state_t *S;
 
 static wv_state_t *me(void) {
     wv_state_t *s = ui_active_state();
     return s ? s : S;
 }
-
-// visited links (by a hash of the URL)
 
 static uint32_t hash(const char *u) {
     uint32_t h = 2166136261u;
@@ -50,7 +37,6 @@ static void visit(wv_state_t *s, const char *url) {
 }
 
 // the status line, the scroll bar
-
 static void say(wv_state_t *s, const char *t) {
     if (strcmp(s->line, t)) {
         strlcpy(s->line, t, sizeof(s->line));
@@ -1268,11 +1254,11 @@ static void wv_init(void *state) {
     s->addr = ctl_edit(s->win, 80, 2, cw - 82, 13, "", WV_URL - 1, CS_STRETCH_W,
                        on_addr);
     s->status = ctl_status(s->win, "");
-    int vh = ch - TOOL_H - 12, vsw = 8; /* (a scroll bar: 8 across) */
-    s->vs = ctl_vscroll(s->win, cw - vsw, TOOL_H, vh, on_vs);
+    int vh = ch - TOOL_H - 12; /* (a scroll bar: 8 across) */
+    s->vs = ctl_vscroll(s->win, cw - SCROLLBAR_W, TOOL_H, vh, on_vs);
     ctl_style_add(s->vs, CS_ANCHOR_RIGHT | CS_STRETCH_H);
     s->view =
-        ctl_custom(s->win, 0, TOOL_H, cw - vsw, vh, paint_view, on_view,
+        ctl_custom(s->win, 0, TOOL_H, cw - SCROLLBAR_W, vh, paint_view, on_view,
                    CS_BORDER | CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
 
     menu *f = window_add_menu(s->win, "File");
@@ -1360,8 +1346,7 @@ static void wv_frame(void *state) {
     }
     if (s->dl_on)
         dl_frame(s);
-    /* laid out again: the window's width changed, or pictures came (at
-     * most once a second while they come) */
+
     uint32_t now = time_millis();
     if (view_w(s) != s->laid_w ||
         (s->relayout && (s->pic_k < 0 || now - s->relayout_at > 1000))) {
@@ -1376,7 +1361,7 @@ static void wv_frame(void *state) {
         s->want_scroll = 0;
         clamp_scroll(s);
     }
-    /* the mouse over a link: the hand, and where it goes */
+
     control *v = s->view;
     int hover = -1;
     if (window_is_focused(s->win) && mouse.x >= v->ax + 2 &&
@@ -1404,7 +1389,7 @@ static void wv_frame(void *state) {
             say(s, "Done.");
         wm_invalidate(s->win);
     }
-    if (s->focus >= 0) /* (the caret blinks) */
+    if (s->focus >= 0)
         wm_invalidate(s->win);
 }
 

@@ -26,6 +26,7 @@
 #include "ui/cursor.h"
 #include "ui/desktop.h"
 #include "ui/popup.h"
+#include "window.h"
 
 window *win_stack[MAX_WINDOWS];
 int win_count = 0;
@@ -672,7 +673,7 @@ void window_draw(window *win) {
         int button_offset = 28;
         int max_width = win->w - button_offset - 6;
 
-        if (text_width(title, font) > max_width) { /* "Long name..." */
+        if (text_width(title, font) > max_width) {
             int keep =
                 text_fit(title, max_width - text_width("...", font), font);
             if (keep > (int)sizeof(title_buf) - 4)
@@ -683,17 +684,14 @@ void window_draw(window *win) {
             title = title_buf;
         }
 
-        /* centred on the whole bar, as on Windows 3.1 and the Mac;
-         * pushed right only if it would run into the buttons */
         int tx = win->x + (win->w - text_width(title, font)) / 2;
         if (tx < win->x + button_offset + 3)
             tx = win->x + button_offset + 3;
 
-        /* 6-row font sits at +6, the 8-row system font a row higher */
         draw_string(tx, wy + (font == FONT_MONO ? 6 : 5), (char *)title,
                     win->title_color, font);
 
-        if (win->shaded) { /* rolled up: the title bar is all there is */
+        if (win->shaded) {
             draw_rect(win->x, wy, win->w, sh, BLACK);
             return;
         }
@@ -707,7 +705,7 @@ void window_draw(window *win) {
 
     /* app painting and controls stay inside the window */
     gfx_set_clip(win->x, wy, win->w, win->h);
-    if (win->on_draw) /* app code: guarded (controls.h) */
+    if (win->on_draw)
         ui_guard(win, call_on_draw, win, NULL, "drawing");
     if (win->controls)
         ctl_draw_all(win);
@@ -718,8 +716,14 @@ void window_draw(window *win) {
         int gy = win->y + MENUBAR_H + win->h - RESIZE_BUTTON;
         fill_rect(gx, gy - 1, RESIZE_BUTTON, RESIZE_BUTTON, LIGHT_GRAY);
         draw_rect(gx, gy - 1, RESIZE_BUTTON, RESIZE_BUTTON, DARK_GRAY);
-        draw_line(gx + 1, gy + 6, gx + 6, gy + 1, DARK_GRAY);
-        draw_line(gx + 3, gy + 6, gx + 6, gy + 3, DARK_GRAY);
+        draw_line(gx + 1, gy + RESIZE_BUTTON - 2, gx + RESIZE_BUTTON - 2,
+                  gy + 1, DARK_GRAY);
+        draw_line(gx + 2, gy + RESIZE_BUTTON - 2, gx + RESIZE_BUTTON - 2,
+                  gy + 2, DARK_GRAY);
+        draw_line(gx + 5, gy + RESIZE_BUTTON - 2, gx + RESIZE_BUTTON - 2,
+                  gy + 5, DARK_GRAY);
+        draw_line(gx + 6, gy + RESIZE_BUTTON - 2, gx + RESIZE_BUTTON - 2,
+                  gy + 6, DARK_GRAY);
     }
 }
 

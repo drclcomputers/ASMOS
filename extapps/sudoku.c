@@ -9,7 +9,6 @@ static int s_cs = 11;
 #define CS s_cs
 #define OFF(i) (2 + (i) * (CS + 1) + (i) / 3)
 #define BOARD OFF(9)
-#define STATUS_H 16
 #define UNDO_MAX 200
 
 /* the font sizes of draw_string */
@@ -541,14 +540,14 @@ static void sd_init(void *state) {
     sudoku_t *s = state;
     const os_api_t *api = s->api = A;
     const ui_api_t *ui = api->ui;
-    int cw = BOARD + 8, ch = BOARD + 8 + STATUS_H;
+    int cw = BOARD + 8, ch = BOARD + 14 + STATUS_H;
     s->win = ui->app_window(s, "Sudoku", 20, 13, cw + 2, ch + 10, DARK_GRAY, 0);
     if (!s->win)
         return;
     s->view = ui->custom(s->win, 0, 0, cw, BOARD + 8, paint, on_view,
                          CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
     s->status = ui->status(s->win, "");
-    api->set_lazy(s->win, true); /* the board changes in handlers only */
+    api->set_lazy(s->win, true);
 
     menu *g = ui->add_menu(s->win, "Game");
     menu *ng = api->submenu(g, "New Game"); /* Easy / Medium / Hard */
@@ -586,7 +585,7 @@ static void sd_init(void *state) {
 static void sd_frame(void *state) {
     sudoku_t *s = state;
     if (s->win && s->playing && !s->solved && (int)now_secs(s) != s->shown_secs)
-        status(s); /* the status bar is a control: it redraws by itself */
+        status(s);
 }
 
 static void sd_destroy(void *state) {

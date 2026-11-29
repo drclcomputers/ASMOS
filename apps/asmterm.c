@@ -445,15 +445,18 @@ static void asmterm_init(void *state) {
         return;
     s->win->lazy_custom = true; /* output: the term_* functions invalidate */
     window *w = s->win;
-    s->out = ctl_custom(w, 1, 1, 208, 126, paint_out, on_out,
+    int wx, wy, cw, ch;
+    win_client_rect(w, &wx, &wy, &cw, &ch);
+    int view_y = 1, view_h = ch - 17, sb_x = cw - SCROLLBAR_W;
+    s->out = ctl_custom(w, 1, view_y, sb_x - 2, view_h, paint_out, on_out,
                         CS_BORDER | CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
-    s->sb = ctl_vscroll(w, 210, 1, 126, on_sb);
+    s->sb = ctl_vscroll(w, sb_x, view_y, view_h, on_sb);
     ctl_style_add(s->sb, CS_ANCHOR_RIGHT | CS_STRETCH_H | CS_NOFOCUS);
-    s->prompt = ctl_label(w, 2, 131, 32, 9, ">", CS_ANCHOR_BOTTOM);
+    s->prompt = ctl_label(w, 2, ch - 12, 32, 9, ">", CS_ANCHOR_BOTTOM);
     ctl_set_colors(s->prompt, BLUE, 0xFF);
-    s->input =
-        ctl_edit(w, 14, 129, 194, 12, "", INPUT_CAP - 1,
-                 CS_STRETCH_W | CS_ANCHOR_BOTTOM | ES_TERMFONT, on_input);
+    s->input = ctl_edit(
+        w, 8, ch - SCROLLBAR_W - 3, cw - 2 * SCROLLBAR_W + 2, STATUS_H, "",
+        INPUT_CAP - 1, CS_STRETCH_W | CS_ANCHOR_BOTTOM | ES_TERMFONT, on_input);
 
     menu *fm = window_add_menu(w, "File");
     menu_add_item(fm, "Paste", menu_paste);

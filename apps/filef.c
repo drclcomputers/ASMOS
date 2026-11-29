@@ -1660,10 +1660,10 @@ static void ff_init(void *state) {
                             CS_STRETCH_W, on_path);
     s->tree =
         ctl_tree(w, 2, 16, TREE_W, ch - 29, TS_FOLDERS | CS_STRETCH_H, on_tree);
-    s->view =
-        ctl_custom(w, 2, 16, cw - 12, ch - 29, paint_view, on_view,
-                   CS_BORDER | CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
-    s->sb = ctl_vscroll(w, cw - 10, 16, ch - 29, on_sb);
+    s->view = ctl_custom(
+        w, 2, 16, cw - SCROLLBAR_W - 3, ch - SCROLLBAR_W - 18, paint_view,
+        on_view, CS_BORDER | CS_FOCUSABLE | CS_STRETCH_W | CS_STRETCH_H);
+    s->sb = ctl_vscroll(w, cw - SCROLLBAR_W, 16, ch - SCROLLBAR_W - 18, on_sb);
     ctl_style_add(s->sb, CS_ANCHOR_RIGHT | CS_STRETCH_H | CS_NOFOCUS);
     s->status_lbl = ctl_status(w, "");
 

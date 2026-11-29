@@ -87,7 +87,19 @@ typedef enum {
 #define ES_TERMFONT (1u << 19) /* terminal font (6 px cells), as ASMTerm */
 /* Lists */
 #define LBS_HEADER (1u << 12) /* first row is a header (see list_*) */
-#define TS_FOLDERS (1u << 12) /* tree: folder icon before each node      */
+#define TS_FOLDERS (1u << 12) /* tree: folder icon before each node */
+
+#define POPUP_ROWS 8
+
+/* Status Bar height */
+#define STATUS_H 12
+
+#define DBLCLICK_MS mouse_dblclick_ms()
+
+/* Scrollbar Width */
+#define SCROLLBAR_W 11
+#define SB_REPEAT_DELAY_MS 400
+#define SB_REPEAT_MS 80
 
 /* All fields are readable; change them through the functions below. */
 struct control {
