@@ -1859,7 +1859,6 @@ static void focus_step(window *w, bool back) {
     int n = 0, cur = -1;
     for (control *c = w->controls; c && n < 64; c = c->next)
         if (focusable(c)) {
-            /* radio groups: only the selected (or first) one is a stop */
             if (c->type == CTL_RADIO && !c->value && c != w->focus) {
                 bool other_selected = false;
                 for (control *o = w->controls; o; o = o->next)
@@ -1891,13 +1890,11 @@ static control *find_style(window *w, uint32_t st) {
 }
 
 // tooltips
-
 #define TIP_DELAY_MS 600
 #define TIP_SHOW_MS 6000
 
-/* s_tip_ctl: control under the pointer (declared above) */
-static uint32_t s_tip_since; /* when the pointer arrived on it */
-static bool s_tip_gone;      /* clicked/typed: not again until it leaves */
+static uint32_t s_tip_since;
+static bool s_tip_gone;
 
 void ctl_set_tooltip(control *c, const char *text) {
     if (!c)
@@ -1924,25 +1921,61 @@ static void tip_track(control *c) {
         s_tip_gone = true;
 }
 
+static const void *s_area_key;
+static char s_area_tip[96];
+static uint32_t s_area_since;
+static bool s_area_gone;
+static int s_area_top;
+
+void ctl_tip_area(const void *key, const char *text, int top) {
+    if (!key || !text) {
+        s_area_key = NULL;
+        return;
+    }
+    if (key != s_area_key || strcmp(text, s_area_tip)) {
+        s_area_key = key;
+        strlcpy(s_area_tip, text, sizeof(s_area_tip));
+        s_area_since = time_millis();
+        s_area_gone = false;
+    }
+    s_area_top = top;
+    if (mouse.left || mouse.right || kb.key_pressed)
+        s_area_gone = true;
+}
+
+static const char *tip_now(void) {
+    if (g_cfg.no_tooltips)
+        return NULL;
+    const control *c = s_tip_ctl;
+    if (c && c->tip && !s_tip_gone && c->visible) {
+        uint32_t t = time_millis() - s_tip_since;
+        return t >= TIP_DELAY_MS && t <= TIP_SHOW_MS ? c->tip : NULL;
+    }
+    if (s_area_key && !s_area_gone) {
+        uint32_t t = time_millis() - s_area_since;
+        return t >= TIP_DELAY_MS && t <= TIP_SHOW_MS ? s_area_tip : NULL;
+    }
+    return NULL;
+}
+
 void ctl_draw_tooltip(void) {
-    control *c = s_tip_ctl;
-    if (!c || !c->tip || s_tip_gone || !c->visible || g_cfg.no_tooltips)
+    const char *tip = tip_now();
+    if (!tip)
         return;
-    uint32_t t = time_millis() - s_tip_since;
-    if (t < TIP_DELAY_MS || t > TIP_SHOW_MS)
-        return;
-    int w = text_width(c->tip, UI_FONT_SMALL) + 6, h = 11;
+    int w = text_width(tip, UI_FONT_SMALL) + 6, h = 11;
     int x = mouse.x + 2, y = mouse.y + 14;
     if (x + w > SCREEN_WIDTH)
         x = SCREEN_WIDTH - w;
     if (y + h > SCREEN_HEIGHT)
         y = mouse.y - h - 2;
+    if (tip == s_area_tip)
+        y = s_area_top - h - 1;
     if (x < 0)
         x = 0;
     gfx_reset_clip();
     fill_rect(x, y, w, h, YELLOW);
     draw_rect(x, y, w, h, BLACK);
-    draw_string(x + 3, y + 2, c->tip, BLACK, UI_FONT_SMALL);
+    draw_string(x + 3, y + 2, tip, BLACK, UI_FONT_SMALL);
 }
 
 static void hover_cursor(void) {
@@ -1952,17 +1985,14 @@ static void hover_cursor(void) {
                      : (s_capture ? s_capture : NULL);
     tip_track(c);
     if (c && c->type == CTL_EDIT)
-        cursor_request(CURSOR_TEXT); /* I-beam over text fields */
+        cursor_request(CURSOR_TEXT);
 }
 
 // context menus
-
-/* s_menu_ctl (declared above): edit control the built-in menu acts on */
-static bool s_menu_key; /* current EV_MENU came from the keyboard */
+static bool s_menu_key;
 
 bool ctl_menu_from_key(void) { return s_menu_key; }
 
-/* c still belongs to the focused window (handlers may destroy controls) */
 static bool ctl_alive(const control *c) {
     window *w = wm_focused_window();
     for (control *k = w ? w->controls : NULL; k; k = k->next)
@@ -2032,7 +2062,7 @@ static void context_menu(control *c) {
             c->mx < c->aw - 2 - SCROLLBAR_W) {
             c->sel = i;
             list_ensure_visible(c);
-            ctl_invoke(c, EV_CHANGE); /* may destroy c */
+            ctl_invoke(c, EV_CHANGE);
             if (!ctl_alive(c))
                 return;
         }
@@ -2044,7 +2074,7 @@ static void context_menu(control *c) {
     ctl_invoke(c, EV_MENU);
 }
 
-/* Menu key / Shift+F10: point at the selection (or the control's corner). */
+/* Menu key / Shift+F10: point at the selection */
 static void key_context_menu(control *c) {
     c->mx = 8;
     c->my = 8;
@@ -2072,7 +2102,6 @@ void ctl_dispatch(void) {
     dlg_flush_posted();
     hover_cursor();
 
-    /* 1) mouse held on a control */
     if (s_capture) {
         control *c = s_capture;
         if (mouse.left) {
@@ -2085,7 +2114,6 @@ void ctl_dispatch(void) {
         return;
     }
 
-    /* 2) open combo popup gets the first click */
     if (s_popup && mouse.left_clicked) {
         control *c = s_popup;
         int x, y, w, h;
@@ -2101,17 +2129,15 @@ void ctl_dispatch(void) {
         }
         if (!inside(mouse.x, mouse.y, c->ax, c->ay, c->aw, c->ah)) {
             combo_close(c, false);
-            /* fall through: the click still does its normal job */
         }
     }
     if (s_popup && s_popup->win != wm_focused_window())
         combo_close(s_popup, false);
 
-    /* 3) new click on a control */
     if (mouse.left_clicked && !g_menubar_click_consumed &&
         mouse.y >= MENUBAR_H) {
         window *w = window_at(mouse.x, mouse.y);
-        if (w && w->modal_child) { /* window has a dialog open */
+        if (w && w->modal_child) {
             wm_focus(w->modal_child);
             mouse.left_clicked = false;
             return;
@@ -2130,18 +2156,17 @@ void ctl_dispatch(void) {
                         set_focus(w, c);
                     s_capture = c;
                     mouse.left_clicked = false;
-                    mouse_down(c); /* may destroy c */
+                    mouse_down(c);
                     return;
                 }
             }
         }
     }
 
-    /* 3b) right-click: focus like a click, then the context menu */
     if (mouse.right_clicked && !g_menubar_click_consumed &&
         mouse.y >= MENUBAR_H) {
         window *w = window_at(mouse.x, mouse.y);
-        if (w && w->pinned_bottom) /* the desktop layer: its own menu */
+        if (w && w->pinned_bottom)
             w = NULL;
         if (w && w->modal_child) {
             wm_focus(w->modal_child);
@@ -2156,19 +2181,18 @@ void ctl_dispatch(void) {
             control *c = w->controls && inside(mouse.x, mouse.y, cx, cy, cw, ch)
                              ? hit(w, mouse.x, mouse.y)
                              : NULL;
-            mouse.right_clicked = false; /* windows eat it; desktop gets rest */
+            mouse.right_clicked = false;
             if (c) {
                 if (focusable(c))
                     set_focus(w, c);
                 c->mx = mouse.x - c->ax;
                 c->my = mouse.y - c->ay;
-                context_menu(c); /* may destroy c */
+                context_menu(c);
             }
             return;
         }
     }
 
-    /* 4) keyboard → focused control of the focused window */
     if (!kb.key_pressed)
         return;
     window *w = wm_focused_window();
@@ -2222,7 +2246,6 @@ void ctl_dispatch(void) {
 }
 
 // app windows
-
 void *ui_active_state(void) {
     window *w = wm_focused_window();
     if (w && w->modal_owner)
@@ -2243,7 +2266,6 @@ window *app_window(void *state, const char *title, int x, int y, int w, int h,
                    uint8_t bar_color, uint32_t flags) {
     window_spec_t spec;
     memset(&spec, 0, sizeof(spec));
-    /* the app's main window: where the user left it (ui/window.h) */
     const char *key = wm_take_launch_key();
     if (flags & AW_FIXED_POS)
         key = NULL;
@@ -2265,8 +2287,6 @@ window *app_window(void *state, const char *title, int x, int y, int w, int h,
     spec.max_h = SCREEN_HEIGHT;
     window *win = wm_register(&spec);
     if (!win) {
-        /* (no window, no way to use it or close it: it goes, and says
-         * why, once its memory is back) */
         char msg[160];
         snprintf(msg, sizeof(msg),
                  "%s can't open its window: there isn't enough memory free. "
@@ -2288,8 +2308,7 @@ window *app_window(void *state, const char *title, int x, int y, int w, int h,
     return win;
 }
 
-// lazy redraw (ui/window.h)
-
+// lazy redraw
 #define MIX(v) (h = h * 33u ^ (uint32_t)(v))
 
 static uint32_t sig_str(uint32_t h, const char *p) {
@@ -2299,8 +2318,6 @@ static uint32_t sig_str(uint32_t h, const char *p) {
     return h * 33u;
 }
 
-/* Everything the window's controls would draw, as a checksum: when it is
- * the same as last frame's, the window need not be drawn again. */
 uint32_t ctl_window_sig(window *w, bool *custom) {
     uint32_t h = 5381;
     *custom = false;
@@ -2330,7 +2347,7 @@ uint32_t ctl_window_sig(window *w, bool *custom) {
             MIX(c->scroll_x);
             MIX(c->scroll_y);
             MIX(edit_caret_on(c));
-            if (c->text_len <= 128) /* short: the text itself too */
+            if (c->text_len <= 128)
                 h = sig_str(h, c->text);
             break;
         case CTL_LIST: {
@@ -2342,7 +2359,7 @@ uint32_t ctl_window_sig(window *w, bool *custom) {
                 MIX(c->cols[k]);
             if ((c->style & LBS_HEADER) && c->count > 0)
                 h = sig_str(h, c->items[0]);
-            int rows = c->ah / TH_LINE_H + 2; /* the rows on show */
+            int rows = c->ah / TH_LINE_H + 2;
             for (int i = c->top < 0 ? 0 : c->top;
                  i < c->count && i < c->top + rows; i++)
                 h = sig_str(h, c->items[i]);
@@ -2369,13 +2386,8 @@ uint32_t ctl_window_sig(window *w, bool *custom) {
     return h;
 }
 
-/* things drawn on top of the windows, outside any window's own area */
 bool ctl_overlay_active(void) {
     if (s_popup)
         return true;
-    const control *c = s_tip_ctl;
-    if (!c || !c->tip || s_tip_gone || !c->visible || g_cfg.no_tooltips)
-        return false;
-    uint32_t t = time_millis() - s_tip_since;
-    return t >= TIP_DELAY_MS && t <= TIP_SHOW_MS;
+    return tip_now() != NULL;
 }

@@ -503,7 +503,17 @@ static int limits(void) {
           tw && !strcmp(lab, "TEditor"));
         T("... a quarter of the screen at most",
           tw && text_width(lab, UI_FONT_BOLD) + 8 <= SCREEN_WIDTH / 4);
+        sim_move(6, SCREEN_HEIGHT - 4);
+        for (int i = 0; i < 60; i++) /* (resting on it: the tooltip) */
+            sim_frames(1);
+        bool tip = false;
+        for (int y = 0; y < SCREEN_HEIGHT; y++)
+            for (int x = 0; x < SCREEN_WIDTH; x++)
+                tip |= BACKBUF[y * SCREEN_WIDTH + x] == YELLOW;
+        T("... resting on it: the full title as a tooltip", tip);
         sim_shot("taskbar_long");
+        sim_move(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2);
+        sim_frames(2);
         if (tw) {
             tw->title = "Notes";
             wm_taskbar_label(tw, lab, sizeof lab);

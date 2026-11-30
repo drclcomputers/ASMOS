@@ -24,6 +24,7 @@
 #include "lib/time.h"
 #include "os/prefs.h"
 #include "os/watchdog.h"
+#include "ui/controls.h"
 #include "ui/cursor.h"
 #include "ui/desktop.h"
 #include "ui/popup.h"
@@ -91,6 +92,9 @@ static bool clicked_titlebar_btn(int ax, int ay, int w, int h) {
            mouse.y < ay + h;
 }
 
+/* A minimized window's taskbar button is at most a quarter of the screen
+ * wide, less when many share the taskbar. A title too long for it gives
+ * way to the app's name ("World View"), cut with ".." if even that is. */
 #define TASKBAR_PAD 8
 static int taskbar_cap(void) {
     int n = 0;
@@ -609,6 +613,28 @@ void wm_update_all(void) {
     s_click_win = mouse.left_clicked || mouse.right_clicked
                       ? wm_window_at(mouse.x, mouse.y)
                       : NULL;
+
+    window *over = NULL;
+    if (mouse.y >= SCREEN_HEIGHT - TASKBAR_H &&
+        !wm_window_at(mouse.x, mouse.y)) {
+        int tx = 0;
+        for (int i = 0; i < win_count && !over; i++) {
+            window *w = win_stack[i];
+            if (!w->visible || !w->minimized)
+                continue;
+            int lw = taskbar_label_width(w);
+            if (mouse.x >= tx && mouse.x < tx + lw)
+                over = w;
+            tx += lw + 1;
+        }
+    }
+    char lab[96];
+    if (over)
+        wm_taskbar_label(over, lab, sizeof(lab));
+    if (over && over->title && strcmp(lab, over->title))
+        ctl_tip_area(over, over->title, SCREEN_HEIGHT - TASKBAR_H);
+    else
+        ctl_tip_area(NULL, NULL, 0);
 
     if (mouse.left_clicked && mouse.y >= SCREEN_HEIGHT - TASKBAR_H) {
         int tx = 0;
