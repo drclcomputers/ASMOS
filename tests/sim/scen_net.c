@@ -1931,6 +1931,8 @@ static struct {
 static int s_hog_np;
 static void *s_hog_k[16384];
 static int s_hog_nk;
+static void *s_hog_s[16384]; /* (small pieces: 256 bytes) */
+static int s_hog_ns;
 
 static void hog_all(void) {
     static const uint32_t SIZES[3] = {256, 16, 1};
@@ -1944,6 +1946,8 @@ static void hog_all(void) {
     void *m;
     while (s_hog_nk < 16384 && (m = kmalloc(4096)) != NULL)
         s_hog_k[s_hog_nk++] = m;
+    while (s_hog_ns < 16384 && (m = kmalloc(256)) != NULL)
+        s_hog_s[s_hog_ns++] = m;
 }
 
 static void hog_give_back(uint32_t kb) {
@@ -1951,7 +1955,14 @@ static void hog_give_back(uint32_t kb) {
         kfree(s_hog_k[--s_hog_nk]);
 }
 
+static void hog_give_back_bytes(uint32_t n) {
+    for (uint32_t got = 0; got < n && s_hog_ns > 0; got += 256)
+        kfree(s_hog_s[--s_hog_ns]);
+}
+
 static void hog_none(void) {
+    while (s_hog_ns > 0)
+        kfree(s_hog_s[--s_hog_ns]);
     while (s_hog_nk > 0)
         kfree(s_hog_k[--s_hog_nk]);
     while (s_hog_np > 0) {
@@ -2047,19 +2058,29 @@ static int low_memory_test(void) {
     /* its code and heap, not its window: it used to run on, invisible (and
      * being single, opening it again did nothing, till a restart) */
     bool said = false, clean = true;
-    for (uint32_t kb = 120; kb <= 200 && !said; kb += 4) {
-        open_with(kb);
-        said = window_says("Not enough memory", "can't open its window");
+    /* (a window is ~1 KB now: World View's heap leaves room for one. A
+     * small app with no room left for a window but its state: Mouse) */
+    extern app_descriptor mousecfg_app;
+    for (uint32_t extra = 256; extra <= 4096 && !said; extra += 256) {
+        hog_all();
+        hog_give_back_bytes(extra);
+        app_instance_t *mi = os_launch_app(&mousecfg_app);
+        sim_frames(2);
+        hog_none(); /* (room for the message now) */
+        sim_frames(6);
+        said = mi && window_says("Not enough memory", "can't open its window");
         if (said) {
-            snprintf(b, sizeof b, "    (at %u KB)\n", (unsigned)kb);
+            snprintf(b, sizeof b, "    (at %u bytes)\n", (unsigned)extra);
             wr(1, b);
-            clean = !window_says("Warning", "") && wv_gone();
+            clean =
+                !window_says("Warning", "") && !os_find_instance(&mousecfg_app);
             sim_shot("lowmem_window");
         }
         ok_and_free();
+        os_quit_all_apps();
+        sim_frames(4);
     }
-    T("no room for its window: a message says so, World View gone",
-      said && clean);
+    T("no room for its window: a message says so, the app gone", said && clean);
 
     /* started, with less than it needs: it says so and closes (it used to
      * crash: its quit went to the window in front, its own dialog) */

@@ -395,7 +395,8 @@ static const struct {
     const char *text, *tip;
     uint8_t *off;
 } PERF[PERF_FLAGS] = {
-    {"Window animations", "Windows zoom open, closed and to the taskbar",
+    {"Animations",
+     "Windows zoom; logging on and off, shutting down and restarting move",
      &g_cfg.reduce_motion},
     {"Show windows while moving and resizing",
      "Off: only a frame moves; the window follows when you let go",

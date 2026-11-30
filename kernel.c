@@ -73,7 +73,7 @@ static void play_bootchime(void) {
             opl2_note_on(ch, 67, 90);
             sleep_ms(200);
             opl2_note_off(ch);
-        } else { /* no OPL2 (SB16 has no tone path here): PC speaker */
+        } else {
             speaker_beep(523, 120);
             speaker_beep(659, 120);
             speaker_beep(784, 180);
@@ -91,8 +91,6 @@ static void dbg_bar(int col, uint8_t color) {
                          : "eax", "edx");
 
     if (video_mode_colors(g_video_mode) == 256) {
-        /* (paging is off yet: a linear frame buffer is where it is; a
-         * window shows the first 64 KB) */
         int pitch = g_vbe.mode ? g_vbe.pitch : g_screen_width;
         uint32_t end = g_vbe.mode && !g_vbe.lfb ? 65536 : 0xFFFFFFFFu;
         volatile uint8_t *fb =
@@ -115,10 +113,9 @@ static void dbg_bar(int col, uint8_t color) {
 }
 
 unsigned int g_ram_bytes;
-static uint32_t s_ram_top; /* end of RAM (or of what we use of it) */
+static uint32_t s_ram_top; /* end of RAM */
 
-// where the memory goes (os/meminfo.h)
-
+// where the memory goes
 void meminfo(meminfo_t *m) {
     memset(m, 0, sizeof(*m));
     uint32_t shadow = gpu_shadow_bytes(),
@@ -129,7 +126,7 @@ void meminfo(meminfo_t *m) {
     m->heap = used > shadow + app_heap ? used - shadow - app_heap : 0;
     m->free = heap_remaining() + pmm_free_count() * PMM_PAGE_SIZE;
     m->reserved = 0x100000 - 0xA0000;
-    /* the kernel: what it is made of, or (RAM known) the rest */
+    /* the kernel: what it is made of */
     uint32_t parts = ((uint32_t)&_heap_start - 0x100000) + /* code, data */
                      0x10000 + /* BIOS data, buffers */
                      (0xA0000 - (uint32_t)&_kstack_bottom) + /* stack */
@@ -149,10 +146,8 @@ const char *meminfo_kb(uint32_t bytes, char *out, int sz) {
 }
 
 static void detect_heap_range(void) {
-    dbg_bar(0, 4);
+    // dbg_bar(0, 4);
 
-    /* the kernel (code, data, zeroed data) is at 1 MB; the heap follows
-     * (the back buffer is below 640 KB: linker.ld) */
     uint32_t heap_bot = (uint32_t)&_heap_start;
 
     if (heap_bot < HEAP_MIN_START)
@@ -160,46 +155,41 @@ static void detect_heap_range(void) {
 
     heap_bot = (heap_bot + 15U) & ~15U;
 
-    dbg_bar(1, 2);
-    dbg_bar(2, 1);
+    // dbg_bar(1, 2);
+    // dbg_bar(2, 1);
 
     uint32_t total_ram = *(volatile uint32_t *)0x0500;
     g_ram_bytes = total_ram;
 
-    dbg_bar(3, 6);
+    // dbg_bar(3, 6);
 
     uint32_t heap_top;
-    if (total_ram == 0) /* (not known: assume 512 KB above the kernel) */
+    if (total_ram == 0)
         heap_top = heap_bot + 0x80000;
     else if (total_ram > heap_bot + 0x10000)
         heap_top = total_ram - 0x10000;
-    else /* nothing above the kernel: only the heap below 640 KB */
+    else
         heap_top = heap_bot;
 
     if (heap_top > HEAP_END_MAX)
         heap_top = HEAP_END_MAX;
 
-    dbg_bar(4, 5);
+    // dbg_bar(4, 5);
 
-    /* below 640 KB, after the back buffer (where the image was read before
-     * stage 2 copied it to 1 MB), up to the stack: a second heap. With it,
-     * a 2 MB machine runs even if little is left above the kernel. */
     uint32_t low =
         ((uint32_t)&_low_heap_start + (uint32_t)g_backbuf_size + 15U) & ~15U;
     uint32_t low_end = (uint32_t)&_kstack_bottom;
     uint32_t low_size = low_end > low ? low_end - low : 0;
-    if (heap_top - heap_bot + low_size < 0x20000U) { /* under 128 KB in all */
-        dbg_bar(5, 12);
+    if (heap_top - heap_bot + low_size < 0x20000U) {
+        // dbg_bar(5, 12);
         for (;;)
             __asm__ volatile("hlt");
     }
 
-    dbg_bar(5, 3);
+    // dbg_bar(5, 3);
 
-    /* Frame pool for apps (their code, heaps, page tables) at the top:
-     * a quarter of the heap range, 128 KB .. 8 MB, page aligned. */
     uint32_t pool = (heap_top - heap_bot) / 4;
-    if (heap_top - heap_bot < 0x100000) /* small machine: the minimum */
+    if (heap_top - heap_bot < 0x100000)
         pool = 0x20000;
     if (pool < 0x20000)
         pool = 0x20000;
@@ -215,7 +205,7 @@ static void detect_heap_range(void) {
     alloc_set_range(heap_bot, heap_top);
     alloc_add_low(low, low_end);
 
-    dbg_bar(6, 7);
+    // dbg_bar(6, 7);
 }
 
 static void boot_banner(void) {
@@ -227,7 +217,7 @@ static void boot_banner(void) {
 }
 
 static void resolution_set(void) {
-    video_limits_from_boot(); /* (also the VESA mode: g_vbe) */
+    video_limits_from_boot();
     g_video_mode = *(volatile uint8_t *)0x0602;
     if (g_video_mode >= VIDEO_MODES)
         g_video_mode = VIDEO_640;
@@ -250,13 +240,13 @@ static void resolution_set(void) {
 }
 
 void kmain(void) {
-    realmode_install(); /* (BIOS calls: the bank switch of a VESA mode) */
+    realmode_install();
     resolution_set();
 
     detect_heap_range();
-    cpu_init(); /* 386 safe: no CPUID unless present; sets up the FPU */
+    cpu_init();
     idt_init();
-    apm_init(); /* (stage 2 connected it: lib/apm.h) */
+    apm_init();
     ps2_init();
 
     gpu_init();
@@ -264,19 +254,17 @@ void kmain(void) {
     boot_banner();
 
     boot_check_heap();
-    pci_init(); /* before disks/NIC: they look for their controllers here */
+    pci_init();
     boot_check_pci();
     lpt_init();
     boot_check_input();
-    /* what stage 2 left (boot/bootdefs.inc): the BIOS drive booted from,
-     * and the volume on it (a partition's first sector; 0 on a floppy) */
+
     uint8_t boot_drive = *(volatile uint8_t *)0x0608;
     ata_init(boot_drive);
     video_cfg_init(boot_drive); /* where the mode is kept */
     fs_set_boot_volume(*(volatile uint32_t *)0x060C);
     fs_mount();
-    /* started from the setup floppy: Setup runs (apps/setup.c) and the
-     * hard disk is left alone until it says so */
+
     dir_entry_t setup_zip;
     g_setup_mode = boot_drive < 0x80 && fs_find(SETUP_ZIP, &setup_zip);
     boot_check_ata();
@@ -285,15 +273,14 @@ void kmain(void) {
     cfg_boot(g_setup_mode);
     if (g_setup_mode)
         g_cfg.start_in_gui = true;
-    joy_init(); /* the calibration is in g_cfg now */
+    joy_init();
     g_codepage = g_cfg.codepage < CP_COUNT ? g_cfg.codepage : CP_WESTERN;
-    g_cfg.classic_fonts = 0; /* (gone from Settings: an old file had it) */
+    g_cfg.classic_fonts = 0;
 
-    /* Paging: app memory protection (lib/vmm.h). Settings > System can
-     * turn it off (no_paging) should a machine misbehave with it. */
+    /* Paging: app memory protection */
     if (!g_cfg.no_paging && vmm_init(s_ram_top))
-        gpu_map(); /* a linear frame buffer is past the RAM: map it */
-    if (g_cfg.fpu_emulate && cpu_has_fpu()) { /* Settings: test the emulator */
+        gpu_map();
+    if (g_cfg.fpu_emulate && cpu_has_fpu()) {
         cpu_emulate_fpu();
         idt_emulate_fpu();
     }
@@ -313,7 +300,7 @@ void kmain(void) {
     if (g_cfg.networking_enabled && ne2000_init()) {
         net_init();
         dns_set_server(g_cfg.dns_server);
-        if (g_cfg.net_dhcp) /* the address comes in a moment */
+        if (g_cfg.net_dhcp)
             dhcp_start();
         else
             net_set_ip(g_cfg.ip, g_cfg.gateway, g_cfg.netmask);
@@ -323,13 +310,12 @@ void kmain(void) {
     boot_check_network();
 
     if (!g_cfg.start_in_gui) {
-        scheduler_init(); /* gopher and run are tasks in the text shell too */
+        scheduler_init();
         cli_run();
     }
 
-    /* Settings > System: everything twice the size (drivers/gpu.h) */
     gpu_set_zoom(g_cfg.ui_zoom2 ? 2 : 1);
-    mouse_apply(0, 0, false, false, false); /* the pointer on the smaller one */
+    mouse_apply(0, 0, false, false, false);
 
     desktop_fs_init();
 

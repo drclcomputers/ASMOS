@@ -10,6 +10,8 @@
 #include "drivers/fdd.h"
 #include "drivers/gpu.h"
 #include "drivers/mousemove.h"
+#include "drivers/pointer.h"
+#include "lib/apm.h"
 #include "os/help.h"
 #include "os/meminfo.h"
 #include "os/users.h"
@@ -17,6 +19,7 @@
 #include "ui/cursor.h"
 #include "ui/desktop_fs.h"
 #include "ui/dialogs.h"
+#include "ui/effects.h"
 #include "ui/fileops.h"
 #include "ui/icons.h"
 #include "ui/login.h"
@@ -126,15 +129,25 @@ void power_anim_run(bool is_restart) {
     wd_stop();
     const char *msg = is_restart ? "Restarting..." : "Shutting down...";
     uint8_t col = is_restart ? LIGHT_GREEN : LIGHT_CYAN;
+    if (fx_on()) {
+        pointer_show(false);
+        for (int level = 2; level <= 16; level += 2) {
+            fx_dissolve(level, NULL);
+            gpu_invalidate();
+            blit();
+            sleep_ms(30);
+        }
+    }
+    int ty = SCREEN_HEIGHT / 2 - 4;
     clear_screen(BLACK);
-    draw_string((SCREEN_WIDTH - text_width(msg, UI_FONT_BOLD)) / 2,
-                SCREEN_HEIGHT / 2 - 4, (char *)msg, col, UI_FONT_BOLD);
+    draw_string((SCREEN_WIDTH - text_width(msg, UI_FONT_BOLD)) / 2, ty,
+                (char *)msg, col, UI_FONT_BOLD);
     gpu_invalidate();
     blit();
     uint32_t t0 = time_millis();
 
     cfg_save();
-    wm_save_positions(); /* the open windows come back there */
+    wm_save_positions();
     bool spun = false;
     for (uint8_t d = 0; d < 2; d++) {
         fdd_flush(d);
@@ -145,8 +158,24 @@ void power_anim_run(bool is_restart) {
     if (spun)
         sleep_ms(700);
     uint32_t took = time_millis() - t0;
-    if (took < 1000)
-        sleep_ms(1000 - took);
+    if (!fx_on()) {
+        if (took < 1000)
+            sleep_ms(1000 - took);
+        return;
+    }
+
+    uint32_t until = took < 900 ? 900 - took : 0;
+    uint32_t t1 = time_millis();
+    int n = 0;
+    do {
+        n = (int)((time_millis() - t1) / 150) % 6;
+        fx_dots(SCREEN_WIDTH / 2, ty + 14, n, col, DARK_GRAY);
+        gpu_invalidate();
+        blit();
+        sleep_ms(40);
+    } while (time_millis() - t1 < until || n < 5);
+    if (!is_restart && apm_present())
+        fx_power_off();
 }
 
 // open item
@@ -478,6 +507,7 @@ static void do_log_off(void) {
     users_log_off();
     desktop_fs_reinit();
     login_show(false);
+    login_fade_in();
 }
 static void menu_log_off(void) {
     static char q[48];
@@ -540,8 +570,9 @@ static void menu_help(void) { help_open_app("ASMOS"); }
 static menu *s_apps_menu;
 
 #define APPS_DIR "/APPS"
-#define MAX_EXT_APPS 64
-#define MAX_GROUPS 12
+#define MAX_EXT_APPS 128
+#define MAX_GROUPS 24
+#define FOLDER_FILES 96
 
 typedef struct {
     char label[24];
@@ -643,8 +674,8 @@ static bool is_folder(const dir_entry_t *e) {
 }
 
 typedef struct {
-    dir_entry_t ents[48];
-    char names[48][FS_NAME_SZ];
+    dir_entry_t ents[FOLDER_FILES];
+    char names[FOLDER_FILES][FS_NAME_SZ];
 } listing_t;
 
 static void add_folder_apps_in(menu *m, const char *dir, listing_t *l) {
@@ -654,15 +685,16 @@ static void add_folder_apps_in(menu *m, const char *dir, listing_t *l) {
     char (*names)[FS_NAME_SZ] = l->names;
     int count = 0;
     if (!m || !fs_resolve_dir(dir, &drive, &cluster) ||
-        !fs_list_dir_names(drive, cluster, ents, names, 48, &count))
+        !fs_list_dir_names(drive, cluster, ents, names, FOLDER_FILES, &count))
         return;
     int first = s_next;
+    int room = m->items ? m->cap - m->item_count : MENU_ITEMS_MAX;
     for (int i = 0; i < count && s_next < MAX_EXT_APPS; i++) {
         const dir_entry_t *e = &ents[i];
         bool app = is_ext(e, "app"), lnk = is_ext(e, "lnk");
         if (e->name[0] == 0 || e->name[0] == 0xE5 || !(app || lnk))
             continue;
-        if (s_next - first + m->item_count >= MAX_MENU_ITEMS)
+        if (s_next - first >= room)
             break;
         ext_app_t *x = &s_ext[s_next];
         char full[192];
@@ -687,6 +719,7 @@ static void add_folder_apps_in(menu *m, const char *dir, listing_t *l) {
             s_ext[j] = s_ext[j - 1];
             s_ext[j - 1] = t;
         }
+    menu_reserve(m, s_next - first);
     for (int i = first; i < s_next; i++)
         menu_add_item_ud(m, s_ext[i].label, launch_ext, &s_ext[i]);
 }
@@ -706,7 +739,7 @@ static void find_groups_in(listing_t *l) {
     char (*names)[FS_NAME_SZ] = l->names;
     int count = 0;
     if (!fs_resolve_dir(APPS_DIR, &drive, &cluster) ||
-        !fs_list_dir_names(drive, cluster, ents, names, 48, &count))
+        !fs_list_dir_names(drive, cluster, ents, names, FOLDER_FILES, &count))
         return;
     for (int i = 0; i < count && s_ngroups < MAX_GROUPS; i++) {
         if (!is_folder(&ents[i]))
@@ -1019,7 +1052,8 @@ void desktop_init(void) {
     win->show_order = -1;
 
     s_apps_menu = window_add_menu(win, "Apps");
-    apps_dir_defaults();         /* only if /APPS is missing */
+    menu_reserve(s_apps_menu, MAX_GROUPS + 40); /* the groups, then apps */
+    apps_dir_defaults();                        /* only if /APPS is missing */
     desktop_cd_links();          /* the disc's apps (or none left over) */
     desktop_refresh_apps_menu(); /* built from /APPS: see above */
 

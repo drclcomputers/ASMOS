@@ -10,7 +10,9 @@
 #include "lib/string.h"
 
 #define MAX_MENUS 17
+
 #define MAX_MENU_ITEMS 16
+#define MENU_ITEMS_MAX 128
 #define MENU_ITEM_H 10
 #define MENU_ITEM_MIN_W 60
 
@@ -31,8 +33,9 @@ typedef struct {
 
 typedef struct menu {
     char *title;
-    menu_item items[MAX_MENU_ITEMS];
+    menu_item *items; /* allocated at the first item  */
     int item_count;
+    int cap;
     bool open;
     bool is_sub; /* a submenu: no submenus inside it */
     int bar_x;
@@ -49,6 +52,8 @@ typedef struct {
     int pages[MAX_MENUS], npages; /* where the earlier pages start (<<) */
     int prev_x, next_x;           /* the << and >> buttons, -1 = not shown */
     const void *owner;
+    int scroll, sub_scroll;       /* a long dropdown's (submenu's) first item */
+    int scroll_of, sub_scroll_of; /* the menu / submenu item they are of */
 } menubar;
 
 extern menubar g_menubar;
@@ -62,6 +67,10 @@ void menu_add_separator(menu *m);
 
 menu *menu_add_submenu(menu *m, char *label);
 void menu_free_subs(menu *m);
+
+void menu_reserve(menu *m, int n);
+
+void menu_free(menu *m);
 void menu_clear(menu *m);                /* no items -> frees the submenus */
 void menu_enable_last(menu *m, bool on); /* grey out the last item */
 void menu_item_run(const menu_item *it); /* run its command */

@@ -12,7 +12,7 @@
 #include "ui/window.h"
 
 #define MAX_INSTALLED_APPS 256
-#define MAX_RUNNING_APPS 48
+#define MAX_RUNNING_APPS 96
 
 typedef void (*app_init_fn)(void *state);
 typedef void (*app_frame_fn)(void *state);

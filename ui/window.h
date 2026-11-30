@@ -15,7 +15,7 @@
 
 #define TITLEBAR_H 16
 
-#define MAX_WINDOWS 32
+#define MAX_WINDOWS 64
 #define MAX_WIN_MENUS 16
 #define RESIZE_BUTTON 11
 
@@ -173,5 +173,7 @@ void window_resize(window *win);
 void window_dragged(window *win);
 void wm_shade(window *win, bool shaded);
 void wm_zoom(window *win);
+
+void wm_taskbar_label(window *win, char *out, int sz);
 
 #endif

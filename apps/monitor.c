@@ -8,23 +8,23 @@
 #include "os/appload.h"
 #include "os/meminfo.h"
 
-#define REFRESH_MS 1000
+int REFRESH_MS = 1000;
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *tabs, *list, *sw, *end;
     control *cpu, *mem, *up, *memmeter;
     control *drive_lbl[4], *drive_bar[4];
     uint32_t next_refresh;
-    char sig[64]; /* detects changes in the task list */
+    char sig[MAX_RUNNING_APPS + 1];
 } monitor_state_t;
 
 app_descriptor monitor_app;
 
 static void fill_tasks(monitor_state_t *s) {
-    char sig[64];
+    char sig[MAX_RUNNING_APPS + 1];
     int n = 0;
-    for (int i = 0; i < MAX_RUNNING_APPS && n < 63; i++)
+    for (int i = 0; i < MAX_RUNNING_APPS; i++)
         sig[n++] = (running_apps[i].running && !running_apps[i].wants_quit)
                        ? (running_apps[i].suspended ? 'a' : 'A') + (i % 26)
                        : '.';
@@ -34,7 +34,7 @@ static void fill_tasks(monitor_state_t *s) {
     strcpy(s->sig, sig);
 
     uint32_t keep = list_data(s->list, list_sel(s->list));
-    if (g_os_stopped_app >= 0) { /* just stopped by the watchdog: show it */
+    if (g_os_stopped_app >= 0) {
         keep = (uint32_t)g_os_stopped_app;
         g_os_stopped_app = -1;
     }
@@ -62,7 +62,6 @@ static void fill_tasks(monitor_state_t *s) {
 
 static void refresh_system(monitor_state_t *s) {
     char b[80];
-    /* the RAM there is to use (not video memory and the BIOS: never free) */
     meminfo_t mi;
     meminfo(&mi);
     uint32_t usable = (mi.total - mi.reserved) / 1024;
@@ -118,7 +117,7 @@ static app_instance_t *selected_app(monitor_state_t *s) {
 static void do_switch(monitor_state_t *s) {
     app_instance_t *a = selected_app(s);
     if (a)
-        a->suspended = false; /* give a stopped app another go */
+        a->suspended = false;
     window *w = a ? os_instance_window(a) : NULL;
     if (!w)
         return;
@@ -133,9 +132,9 @@ static void do_end(monitor_state_t *s) {
         return;
     window *w = os_instance_window(a);
     if (w && !a->suspended)
-        wm_close(w); /* lets the app ask "save changes?" etc. */
+        wm_close(w);
     else
-        os_quit_app(a); /* not responding: none of its code runs */
+        os_quit_app(a);
 }
 
 static void on_button(control *c, int ev) {
@@ -165,6 +164,12 @@ static void on_about(void) {
                 "Monitor v3.0\nTask list & system stats\n"
                 "Ctrl+Shift+Esc opens it from anywhere.");
 }
+
+static void change_update_speed_normal(void) { REFRESH_MS = 1500; }
+
+static void change_update_speed_fast(void) { REFRESH_MS = 500; }
+
+static void change_update_speed_slow(void) { REFRESH_MS = 3000; }
 
 static void monitor_init(void *state) {
     monitor_state_t *s = state;
@@ -208,8 +213,14 @@ static void monitor_init(void *state) {
     menu_add_separator(f);
     menu_add_item(f, "About Monitor", on_about);
 
+    menu *o = window_add_menu(w, "Options");
+    menu *so = menu_add_submenu(o, "Refresh speed");
+    menu_add_item(so, "Fast", change_update_speed_fast);
+    menu_add_item(so, "Normal", change_update_speed_normal);
+    menu_add_item(so, "Slow", change_update_speed_slow);
+
     char b[64];
-    cpu_model_init(); /* CPUID once; the name doesn't change */
+    cpu_model_init();
     snprintf(b, sizeof(b), "CPU:  %s", cpu_model_str());
     ctl_set_text(s->cpu, b);
     fill_tasks(s);
@@ -220,7 +231,6 @@ static void monitor_init(void *state) {
 static void monitor_on_frame(void *state) {
     monitor_state_t *s = state;
     fill_tasks(s);
-    /* System page only while it is showing; disk usage is cached by fs */
     if (ctl_value(s->tabs) == 1 && time_millis() >= s->next_refresh) {
         s->next_refresh = time_millis() + REFRESH_MS;
         refresh_system(s);

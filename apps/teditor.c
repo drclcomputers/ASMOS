@@ -9,7 +9,7 @@
 #define TEXT_MAX (256 * 1024)
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *edit, *status;
     char path[FS_PATH_SZ];
     char title[48];
@@ -23,8 +23,7 @@ app_descriptor teditor_app;
 static void set_title(teditor_state_t *s) {
     const char *base = strrchr(s->path, '/');
     base = base ? base + 1 : (s->path[0] ? s->path : "Untitled");
-    snprintf(s->title, sizeof(s->title), "%s - TEditor", base); /* (the window
-                                                    adds a * if not saved) */
+    snprintf(s->title, sizeof(s->title), "%s - TEditor", base);
     s->win->title = s->title;
 }
 
@@ -59,7 +58,7 @@ static bool load(teditor_state_t *s, const char *path) {
     fs_close(&f);
     int k = 0;
     for (int i = 0; i < got; i++)
-        if (buf[i] != '\r') /* DOS line endings */
+        if (buf[i] != '\r')
             buf[k++] = buf[i];
     buf[k] = 0;
     ctl_set_text(s->edit, buf);
@@ -95,7 +94,6 @@ static void on_edit(control *c, int ev) {
 }
 
 // file commands
-
 static void opened(void *user, const char *path) {
     teditor_state_t *s = user;
     if (path && !load(s, path))
@@ -189,14 +187,13 @@ static void do_print(teditor_state_t *s) {
     dlg_print(s->win, &doc);
 }
 
-/* closing with unsaved changes asks first (wm_ask_save): Save saves */
+/* closing with unsaved changes asks first */
 static bool save_changes(window *w) {
     teditor_state_t *s = w->userdata;
-    do_save(s); /* (untitled: Save As; it closes once that saves) */
+    do_save(s);
     return !w->unsaved;
 }
 
-// menus (act on the focused TEditor)
 #define ACTION(name, body)                                                     \
     static void name(void) {                                                   \
         teditor_state_t *s = ui_active_state();                                \
@@ -256,7 +253,6 @@ static void teditor_init(void *state) {
 static void teditor_on_frame(void *state) {
     teditor_state_t *s = state;
     update_status(s, false);
-    /* shortcuts: the edit passes Ctrl+letter (except A/C/X/V) on to us */
     if (!kb.key_pressed || !window_is_focused(s->win))
         return;
     if (kb.ctrl_s)
@@ -276,7 +272,6 @@ static void teditor_on_frame(void *state) {
     kb.key_pressed = false;
 }
 
-/* Used by FileF: open path in an empty TEditor or a new one. */
 void teditor_open_file(const char *path) {
     teditor_state_t *t = NULL;
     for (int i = 0; i < MAX_RUNNING_APPS && !t; i++) {

@@ -1715,7 +1715,7 @@ static void ff_init(void *state) {
     strcpy(s->history[0], "/");
     s->history_index = 0;
     s->history_count = 1;
-    /* saved view options (os/prefs.h) */
+
     s->show_hidden = app_prefs_get_int("FILEF", "hidden", 0) != 0;
     set_tree_shown(s, app_prefs_get_int("FILEF", "tree", 1) != 0);
     ff_reload(s);
@@ -1730,9 +1730,6 @@ static void ff_on_frame(void *state) {
     if (wm_focused_window() == s->win)
         s_last_active = s;
     if (memcmp(s->mount_gen, g_mount_gen, sizeof(g_mount_gen))) {
-        /* a drive came or went (a CD, a floppy): the drive list and the
-         * tree; a window on a disk that was taken out or swapped goes to
-         * Drives, or to the new disk's top folder */
         bool mine = s->mount_gen[s->drive_id] != g_mount_gen[s->drive_id];
         memcpy(s->mount_gen, g_mount_gen, sizeof(g_mount_gen));
         if (s->tree_shown)

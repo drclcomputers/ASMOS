@@ -9,6 +9,7 @@
 #include "ui/menubar.h"
 #include "ui/uifont.h"
 
+#include "os/app_registry.h"
 #include "os/error.h"
 #include "os/os.h"
 
@@ -90,8 +91,43 @@ static bool clicked_titlebar_btn(int ax, int ay, int w, int h) {
            mouse.y < ay + h;
 }
 
-static int taskbar_label_width(const window *win) {
-    return text_width(win->title, UI_FONT_BOLD) + 8;
+#define TASKBAR_PAD 8
+static int taskbar_cap(void) {
+    int n = 0;
+    for (int i = 0; i < win_count; i++)
+        if (win_stack[i]->visible && win_stack[i]->minimized)
+            n++;
+    int cap = SCREEN_WIDTH / 4;
+    if (n && SCREEN_WIDTH / n - 1 < cap)
+        cap = SCREEN_WIDTH / n - 1;
+    return cap < 24 ? 24 : cap;
+}
+
+void wm_taskbar_label(window *win, char *out, int sz) {
+    int room = taskbar_cap() - TASKBAR_PAD;
+    const char *t = win->title ? win->title : "";
+    if (text_width(t, UI_FONT_BOLD) > room) {
+        app_instance_t *a = os_instance_of_window(win);
+        if (a && a->desc && a->desc->name && a->desc->name[0]) {
+            t = a->desc->name; /* (a .APP: its own name) */
+            for (int k = 0; k < app_registry_count; k++)
+                if (app_registry[k].desc == a->desc) /* as in Apps */
+                    t = app_registry[k].menu_label;
+        }
+    }
+    strlcpy(out, t, (size_t)sz);
+    if (text_width(out, UI_FONT_BOLD) > room) {
+        int n =
+            text_fit(out, room - text_width("..", UI_FONT_BOLD), UI_FONT_BOLD);
+        out[n > 0 ? n : 0] = 0;
+        strlcat(out, "..", (size_t)sz);
+    }
+}
+
+static int taskbar_label_width(window *win) {
+    char t[96];
+    wm_taskbar_label(win, t, sizeof(t));
+    return text_width(t, UI_FONT_BOLD) + TASKBAR_PAD;
 }
 
 static int taskbar_x_for(const window *target) {
@@ -374,7 +410,7 @@ void wm_unregister(window *win) {
             win_stack[j] = win_stack[j + 1];
         win_stack[--win_count] = NULL;
         for (int m = 0; m < win->win_menu_count; m++)
-            menu_free_subs(&win->win_menus[m]);
+            menu_free(&win->win_menus[m]);
         kfree(win);
 
         for (int k = win_count - 1; k >= 0; k--) {
@@ -468,11 +504,13 @@ static void draw_taskbar(void) {
         window *win = win_stack[i];
         if (!win->visible || !win->minimized)
             continue;
-        int lw = taskbar_label_width(win);
+        char label[96];
+        wm_taskbar_label(win, label, sizeof(label));
+        int lw = text_width(label, UI_FONT_BOLD) + TASKBAR_PAD;
         int ty = SCREEN_HEIGHT - TASKBAR_H;
         fill_rect(taskbar_x, ty, lw, TASKBAR_H, win->bar_color);
         draw_rect(taskbar_x, ty, lw, TASKBAR_H, BLACK);
-        draw_string(taskbar_x + 4, ty + 2, (char *)win->title, win->title_color,
+        draw_string(taskbar_x + 4, ty + 2, label, win->title_color,
                     UI_FONT_BOLD);
         taskbar_x += lw + 1;
     }

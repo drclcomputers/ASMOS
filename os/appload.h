@@ -74,7 +74,7 @@ typedef struct __attribute__((packed)) {
     uint32_t bss_size;
 } asma_header_t;
 
-#define MAX_LOADED_APPS 32
+#define MAX_LOADED_APPS 64
 
 typedef struct {
     asma_header_t hdr;

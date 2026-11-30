@@ -6,6 +6,7 @@
 #include "ui/login.h"
 
 #include "config/config.h"
+#include "config/runtime_config.h"
 #include "drivers/gpu.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
@@ -18,6 +19,7 @@
 #include "os/os.h"
 #include "os/users.h"
 #include "ui/desktop.h"
+#include "ui/effects.h"
 #include "ui/uifont.h"
 #include "ui/window.h"
 
@@ -29,6 +31,18 @@
 extern int running_app_count;
 
 static bool s_up, s_lock;
+
+/* the animations */
+enum { FX_NONE, FX_FADE, FX_OPEN, FX_CLOSE };
+#define FADE_MS 500
+#define ZOOM_MS 250
+static int s_fx;
+static uint32_t s_fx_t0;
+
+static void fx_start(int fx) {
+    s_fx = fx_on() ? fx : FX_NONE;
+    s_fx_t0 = time_millis();
+}
 static char s_user[USER_NAME_MAX + 1], s_pw[FIELD_MAX + 1];
 static int s_focus;
 static char s_msg[64];
@@ -72,9 +86,16 @@ void login_show(bool lock) {
         strlcpy(s_user, users_get(0)->name, sizeof(s_user));
     s_focus = s_user[0] ? 1 : 0;
     s_pic_for = -2;
+    fx_start(FX_OPEN);
+}
+
+void login_fade_in(void) {
+    if (s_up)
+        fx_start(FX_FADE);
 }
 
 bool login_active(void) { return s_up; }
+bool login_animating(void) { return s_fx != FX_NONE; }
 bool login_locked(void) { return s_up && s_lock; }
 const char *login_message(void) { return s_msg; }
 
@@ -89,6 +110,7 @@ static void close_box(void) {
     s_up = false;
     s_pw[0] = 0;
     s_msg[0] = 0;
+    fx_start(FX_CLOSE);
     wm_invalidate_all();
 }
 
@@ -173,6 +195,11 @@ static void clicks(void) {
 }
 
 // drawing
+static void box_pos(void) {
+    s_x = (SCREEN_WIDTH - BOX_W) / 2;
+    s_y = (SCREEN_HEIGHT - BOX_H) / 2;
+}
+
 static void bevel(int x, int y, int w, int h, bool down) {
     fill_rect(x, y, w, h, LIGHT_GRAY);
     draw_line(x, y, x + w - 1, y, down ? DARK_GRAY : WHITE);
@@ -209,8 +236,7 @@ static void field(int y, const char *label, const char *text, bool pw,
 static void draw(void) {
     gfx_reset_clip();
     draw_wallpaper_pattern();
-    s_x = (SCREEN_WIDTH - BOX_W) / 2;
-    s_y = (SCREEN_HEIGHT - BOX_H) / 2;
+    box_pos();
     fill_rect(s_x + 3, s_y + 3, BOX_W, BOX_H, BLACK);
     bevel(s_x, s_y, BOX_W, BOX_H, false);
     draw_rect(s_x, s_y, BOX_W, BOX_H, BLACK);
@@ -241,13 +267,54 @@ static void draw(void) {
         button(OFF_X, BTN_Y, 60, "Shut Down", false);
 }
 
+/* a frame of the animation */
+static bool animate(void) {
+    uint32_t t = time_millis() - s_fx_t0;
+    box_pos();
+    if (s_fx == FX_FADE) {
+        if (t >= FADE_MS) {
+            fx_start(FX_OPEN);
+            return true;
+        }
+        fx_dissolve(1 + (int)(t * 16 / FADE_MS), cfg_wall_px);
+        const char *m = "Logging off...";
+        int w = text_width(m, UI_FONT_BOLD) + 16;
+        int x = (SCREEN_WIDTH - w) / 2, y = SCREEN_HEIGHT / 2 - 8;
+        fill_rect(x, y, w, 16, BLUE);
+        draw_rect(x, y, w, 16, BLACK);
+        draw_string(x + 8, y + 4, m, WHITE, UI_FONT_BOLD);
+        return true;
+    }
+    if (t >= ZOOM_MS) {
+        s_fx = FX_NONE;
+        return false;
+    }
+    int step = 1 + (int)(t * 8 / ZOOM_MS);
+    gfx_reset_clip();
+    draw_wallpaper_pattern();
+    fx_zoom(s_x, s_y, BOX_W, BOX_H, s_fx == FX_OPEN ? step : 9 - step, 8,
+            BLACK);
+    return true;
+}
+
 bool login_update(void) {
+    if (s_fx == FX_CLOSE) {
+        if (animate())
+            return true;
+        wm_invalidate_all();
+        return false;
+    }
     if (!s_up)
         return false;
+    if (s_fx != FX_NONE && animate()) {
+        kb.key_pressed = false;
+        mouse.left_clicked = false;
+        return true;
+    }
     keys();
     clicks();
     if (!s_up)
-        return false;
+        return s_fx == FX_CLOSE;
     if (!s_lock && running_app_count == 0 &&
         !strcmp(s_msg, "The apps are closing..."))
         s_msg[0] = 0;

@@ -349,6 +349,7 @@ int scen_net(const char *name);
 int scen_sol(const char *name);
 int scen_bmp(const char *name);
 int scen_users(const char *name);
+int scen_limits(const char *name);
 int scen2(const char *name) {
     if (scen_apps1(name) >= 0)
         return 0;
@@ -377,6 +378,8 @@ int scen2(const char *name) {
     if (scen_bmp(name) >= 0)
         return 0;
     if (scen_users(name) >= 0)
+        return 0;
+    if (scen_limits(name) >= 0)
         return 0;
     if (scen_misc2(name) >= 0)
         return 0;

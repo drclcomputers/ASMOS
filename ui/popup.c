@@ -31,7 +31,11 @@ static const window *s_owner;    /* focused window when shown */
 bool popup_is_menu(const menu *m) { return m == &s_menu; }
 
 menu *popup_menu(void) {
+    menu_item *items = s_menu.items;
+    int cap = s_menu.cap;
     memset(&s_menu, 0, sizeof(s_menu));
+    s_menu.items = items;
+    s_menu.cap = cap;
     s_menu.title = "";
     s_open = false;
     return &s_menu;
@@ -60,7 +64,7 @@ void popup_show(int x, int y) {
                 s_w = w;
         }
     }
-    /* keep on screen (and off the menubar); flip above/left if needed */
+
     if (x + s_w + 2 > SCREEN_WIDTH)
         x = x - s_w >= 0 ? x - s_w : SCREEN_WIDTH - s_w - 2;
     if (y + s_h + 2 > SCREEN_HEIGHT)
@@ -107,7 +111,7 @@ static int item_at(int mx, int my) {
 }
 
 static void run(int i) {
-    menu_item it = s_menu.items[i]; /* the action may build a new popup */
+    menu_item it = s_menu.items[i];
     s_open = false;
     menu_item_run(&it);
 }
@@ -131,7 +135,7 @@ void popup_update(void) {
         s_open = false;
         return;
     }
-    /* hover follows the mouse only when it moves (keys can steer too) */
+
     if (mouse.x != s_mx || mouse.y != s_my) {
         s_mx = mouse.x;
         s_my = mouse.y;
@@ -143,7 +147,7 @@ void popup_update(void) {
                   mouse.y < s_y + s_h;
         int i = item_at(mouse.x, mouse.y);
         bool left = mouse.left_clicked;
-        if (!in && !left) { /* right-click elsewhere: that one's menu */
+        if (!in && !left) {
             s_open = false;
             return;
         }
@@ -151,7 +155,7 @@ void popup_update(void) {
         mouse.right_clicked = false;
         g_menubar_click_consumed = true;
         if (!in)
-            s_open = false; /* a left click elsewhere just closes */
+            s_open = false;
         else if (left && usable(i))
             run(i);
         return;
@@ -159,7 +163,7 @@ void popup_update(void) {
     if (!kb.key_pressed)
         return;
     uint8_t sc = kb.last_scancode;
-    kb.key_pressed = false; /* the popup owns the keyboard */
+    kb.key_pressed = false;
     if (sc == ESC) {
         s_open = false;
     } else if (sc == UP_ARROW) {
@@ -175,7 +179,7 @@ void popup_update(void) {
     } else if (sc == ENTER || sc == SPACE) {
         if (usable(s_hot))
             run(s_hot);
-    } else if (kb.last_char > ' ') { /* first letter picks an item */
+    } else if (kb.last_char > ' ') {
         char ch = (char)(kb.last_char | 0x20);
         for (int k = 1; k <= s_menu.item_count; k++) {
             int i = (s_hot + k + s_menu.item_count) % s_menu.item_count;
@@ -191,7 +195,7 @@ void popup_draw(void) {
     if (!s_open)
         return;
     gfx_reset_clip();
-    fill_rect(s_x + 2, s_y + 2, s_w, s_h, BLACK); /* shadow */
+    fill_rect(s_x + 2, s_y + 2, s_w, s_h, BLACK);
     fill_rect(s_x, s_y, s_w, s_h, POP_BG);
     draw_rect(s_x, s_y, s_w, s_h, BLACK);
     int y = s_y + 1;

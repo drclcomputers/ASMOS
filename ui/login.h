@@ -9,6 +9,8 @@
 #include "lib/core.h"
 
 void login_show(bool lock);
+void login_fade_in(void);
+bool login_animating(void);
 bool login_active(void);
 bool login_locked(void);
 bool login_update(void);

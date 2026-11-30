@@ -3,7 +3,9 @@
 #include "lib/bmp.h"
 #include "os/users.h"
 #include "scen.h"
+#include "ui/effects.h"
 #include "ui/login.h"
+#include "ui/uifont.h"
 
 static control *find(window *w, ctl_type t, const char *text) {
     for (control *c = w ? w->controls : NULL; c; c = c->next)
@@ -63,6 +65,12 @@ static void press_ok(void) {
 }
 
 extern int running_app_count;
+
+/* the login screen's animations over (when they are on) */
+static void login_settle(void) {
+    for (int i = 0; i < 120 && login_animating(); i++)
+        sim_frames(1);
+}
 extern void wm_close(window *);
 
 static int users(void);
@@ -135,6 +143,7 @@ static int users(void) {
     if (yes)
         sim_click(yes->ax + 4, yes->ay + 4);
     sim_frames(6);
+    login_settle();
     T("the login screen, the apps closed", login_active() && !login_locked() &&
                                                running_app_count == 0 &&
                                                users_current() < 0);
@@ -164,6 +173,7 @@ static int users(void) {
     sim_type("secret");
     sim_key(0x1C);
     sim_frames(3);
+    login_settle();
     T("Bob logged on (typed, Enter)", !login_active() && users_current() == 1 &&
                                           !strcmp(fs_profile(), "/USERS/Bob"));
     T("... his own wallpaper (the defaults), not Admin's",
@@ -256,6 +266,7 @@ static int users(void) {
     sim_frames(40);
     sim_key(0x39);
     sim_frames(2);
+    login_settle();
     T("after the saver: locked", login_locked());
     sim_shot("locked");
     login_fill("Admin", "nope");
@@ -266,6 +277,7 @@ static int users(void) {
     login_fill(NULL, "new1");
     sim_key(0x1C);
     sim_frames(2);
+    login_settle();
     T("Bob's password: back, his windows still open",
       !login_active() && users_current() == 1 && wm_is_registered(uw));
 
@@ -279,11 +291,13 @@ static int users(void) {
     if (yes)
         sim_click(yes->ax + 4, yes->ay + 4);
     sim_frames(6);
+    login_settle();
     T("logged off: the computer's (Admin's) wallpaper behind",
       login_active() && g_cfg.wallpaper_main_color == RED);
     login_fill("admin", "");
     login_submit();
     sim_frames(2);
+    login_settle();
     T("Admin back (any case), his wallpaper, the real desktop",
       users_current() == 0 && g_cfg.wallpaper_main_color == RED &&
           !fs_profile()[0] && users_is_admin());
@@ -328,6 +342,63 @@ static int users(void) {
     g_cfg.clock_12h = 0;
     g_cfg.date_order = DATE_DMY;
 
+    /* the animations: only when they are on */
+    os_quit_all_apps();
+    sim_frames(4);
+    g_cfg.reduce_motion = 0;
+    login_show(false);
+    login_fade_in();
+    sim_frames(12);
+    T("animations on: the screen fades into the login", login_animating());
+    sim_shot("logoff_fade");
+    for (int i = 0; i < 40 && login_animating(); i++)
+        sim_frames(1);
+    login_fill("Admin", "");
+    login_submit();
+    sim_frames(5);
+    T("... and the box zooms away", login_animating() && !login_active());
+    sim_shot("login_zoom");
+    login_settle();
+    g_cfg.reduce_motion = 1;
+    login_show(false);
+    login_fade_in();
+    T("animations off: none", !login_animating());
+    login_submit();
+    T("... the desktop at once", !login_active() && !login_animating());
+    sim_frames(2);
+
+    /* Restart and Shut Down: dissolve, then dots (animations on) */
+    g_cfg.reduce_motion = 1;
+    uint32_t t0 = pit_ticks;
+    power_anim_run(true);
+    uint32_t plain = pit_ticks - t0;
+    sim_shot("restart_plain");
+    g_cfg.reduce_motion = 0;
+    t0 = pit_ticks;
+    power_anim_run(true);
+    uint32_t anim = pit_ticks - t0;
+    sim_shot("restart_anim");
+    snprintf(b, sizeof b, "    (restart: %u ms plain, %u ms animated)\n",
+             (unsigned)plain, (unsigned)anim);
+    wr(1, b);
+    {
+        bool dots = false;
+        for (int x = 0; x < SCREEN_WIDTH; x++)
+            dots |= BACKBUF[(SCREEN_HEIGHT / 2 + 11) * SCREEN_WIDTH + x] ==
+                    LIGHT_GREEN;
+        T("animated restart: the dots under the text", dots);
+    }
+    fx_power_off();
+    {
+        bool black = true;
+        for (int i = 0; i < SCREEN_WIDTH * SCREEN_HEIGHT; i++)
+            black &= BACKBUF[i] == BLACK;
+        T("shut down's last frame: black (the monitor off)", black);
+    }
+    g_cfg.reduce_motion = 1;
+    wm_invalidate_all();
+    sim_frames(2);
+
     /* Admin removes Bob: his folder goes */
     T("the first user stays", users_remove(0) != NULL);
     T("Bob removed, his folder too", users_remove(1) == NULL &&
@@ -335,4 +406,136 @@ static int users(void) {
                                          !fs_find("/USERS/Bob", &de));
     T("one user, no password: no login screen", !users_needs_login());
     return fails;
+}
+
+/* the limits: 64 windows, 96 apps running, a long Apps group (scrolls) */
+static int limits(void) {
+    int fails = 0;
+    char b[300];
+    dir_entry_t de;
+
+    /* a group of 40 apps: one menu, scrolled */
+    fs_mkdir("/APPS/Many");
+    for (int i = 0; i < 40; i++) {
+        char p[64], t[48];
+        snprintf(p, sizeof p, "/APPS/Many/A%02d.LNK", i);
+        snprintf(t, sizeof t, "TEditor\nApp %02d\n", i);
+        fat_file_t f;
+        if (fs_create(p, &f)) {
+            fs_write(&f, t, (int)strlen(t));
+            fs_close(&f);
+        }
+    }
+    desktop_refresh_apps_menu();
+    menu *apps = NULL;
+    window *dw = NULL;
+    for (int i = 0; i < win_count; i++)
+        if (win_stack[i]->pinned_bottom)
+            dw = win_stack[i];
+    for (int m = 0; dw && m < dw->win_menu_count; m++)
+        if (!strcmp(dw->win_menus[m].title, "Apps"))
+            apps = &dw->win_menus[m];
+    menu *many = NULL;
+    int many_at = -1;
+    for (int k = 0; apps && k < apps->item_count; k++)
+        if (apps->items[k].sub && !strcmp(apps->items[k].label, "Many"))
+            many = apps->items[k].sub, many_at = k;
+    snprintf(b, sizeof b, "    (the group has %d)\n",
+             many ? many->item_count : -1);
+    wr(1, b);
+    T("a group of 40: all 40 in it (16 was the most)",
+      many && many->item_count == 40);
+    wm_focus(dw);
+    sim_frames(2);
+    menubar *mb = &g_menubar;
+    int ai = -1;
+    for (int i = 0; i < mb->menu_count; i++)
+        if (!strcmp(mb->menus[i].title, "Apps"))
+            ai = i;
+    if (ai >= 0 && many) {
+        sim_click(mb->menus[ai].bar_x + 3, 3);
+        sim_frames(1);
+        int iy = MENUBAR_H + many_at * MENU_ITEM_H + 4;
+        sim_move(mb->menus[ai].bar_x + 10, iy);
+        sim_frames(2);
+        sim_click(mb->menus[ai].bar_x + 10, iy);
+        sim_frames(2);
+        T("... its submenu open", mb->sub_item == many_at);
+        sim_shot("limits_menu");
+        /* the bottom row: the down arrow; rest the mouse on it */
+        int rows = (SCREEN_HEIGHT - 2 - MENUBAR_H) / MENU_ITEM_H;
+        int sx = mb->menus[ai].bar_x + 90;
+        for (int i = 0; i < 2; i++) { /* (the submenu: from the menu bar) */
+            sim_move(sx, MENUBAR_H + (rows - 1) * MENU_ITEM_H + 4);
+            sim_frames(1);
+        }
+        int before = mb->sub_scroll;
+        for (int i = 0; i < 60; i++)
+            sim_frames(1);
+        T("... resting on its bottom arrow scrolls it",
+          mb->sub_scroll > before);
+        sim_shot("limits_scrolled");
+        snprintf(b, sizeof b, "    (scrolled to %d)\n", mb->sub_scroll);
+        wr(1, b);
+    }
+    menubar_close_all(mb);
+    sim_frames(2);
+
+    /* the taskbar: a long title gives way to the app's name */
+    {
+        extern app_descriptor teditor_app;
+        app_instance_t *ti = os_launch_app(&teditor_app);
+        sim_frames(3);
+        window *tw = ti ? *(window **)ti->state : NULL;
+        static const char LONG[] =
+            "Some very long article title - Wikipedia, the free encyclopedia";
+        char lab[96];
+        if (tw) {
+            tw->title = LONG;
+            tw->minimized = true;
+            wm_invalidate_all();
+            sim_frames(2);
+            wm_taskbar_label(tw, lab, sizeof lab);
+            snprintf(b, sizeof b, "    (taskbar: \"%s\")\n", lab);
+            wr(1, b);
+        }
+        T("a long title minimized: the app's name on the taskbar",
+          tw && !strcmp(lab, "TEditor"));
+        T("... a quarter of the screen at most",
+          tw && text_width(lab, UI_FONT_BOLD) + 8 <= SCREEN_WIDTH / 4);
+        sim_shot("taskbar_long");
+        if (tw) {
+            tw->title = "Notes";
+            wm_taskbar_label(tw, lab, sizeof lab);
+        }
+        T("... a short one: its title", tw && !strcmp(lab, "Notes"));
+        os_quit_all_apps();
+        sim_frames(4);
+    }
+
+    /* apps: more than 48 running */
+    extern app_descriptor teditor_app;
+    int n = 0;
+    for (int i = 0; i < 60; i++)
+        if (os_launch_app(&teditor_app))
+            n++;
+    sim_frames(2);
+    snprintf(b, sizeof b, "    (%d TEditors, %d running)\n", n,
+             running_app_count);
+    wr(1, b);
+    T("60 TEditors at once (48 was the most)", n == 60);
+    snprintf(b, sizeof b, "    (%d windows)\n", win_count);
+    wr(1, b);
+    T("... their windows: more than 32 at once", win_count > 60);
+    os_quit_all_apps();
+    sim_frames(4);
+    T("... all closed", running_app_count == 0);
+    (void)de;
+    return fails;
+}
+
+int scen_limits(const char *name) {
+    if (!strcmp(name, "limits"))
+        return limits();
+    return -1;
 }

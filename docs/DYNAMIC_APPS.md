@@ -115,7 +115,8 @@ if (api->size >= sizeof(os_api_t)) {          /* a size-5 kernel */
 
 The item shows an arrow; hovering or clicking it opens the submenu to the
 side. One level only: `submenu` returns NULL inside a submenu, in a context
-menu (`popup_menu`), or when the menu is full (16 items). Submenus are
+menu (`popup_menu`), or when the menu is full (16 items; the Apps menu's
+groups hold more, and a menu taller than the screen scrolls). Submenus are
 freed with their window.
 
 ## Files and folders (API size 6)

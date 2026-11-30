@@ -28,7 +28,7 @@ SCREENS="desktop@640x480 desktop@800 alttab@800 winpos@800 pattern@800
          drawtools@640x256 drawtools@320 drawsel@320 drawsel@640x256 asksave asksave@320
          clockfaces clockfaces@320 multisector setupmin@320 appschange@320
          web web@640x256 web@320 webfiles webfiles@320 weblists weblists@320
-         scrapbook@640x256 memreport@320 memreport@640x256 users@320"
+         scrapbook@640x256 memreport@320 memreport@640x256 users@320 limits@320"
 
 if [ $# -gt 0 ]; then list="$*"; else
     list="$(grep -ho '!strcmp(name, "[a-zA-Z0-9_]*")' scen*.c | sed 's/.*"\(.*\)".*/\1/' | sort -u) $SCREENS"
