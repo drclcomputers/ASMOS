@@ -30,7 +30,7 @@ int scen_misc1(const char *name) {
         sim_shot("sp2");
         T("Low-end preset sets everything light",
           cfg_is_low_end() && cfg_frame_ms() == 33);
-        char clk[9];
+        char clk[MENUBAR_CLOCK_SZ];
         menubar_clock_text(clk);
         T("clock without seconds", strlen(clk) == 5);
         sim_click(hi->ax + 5, hi->ay + 5);

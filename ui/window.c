@@ -44,9 +44,6 @@ static void wm_sort(void) {
     }
 }
 
-/* on the screen: the right/bottom edge first, then the left/top, so a
- * window bigger than the screen starts at 0, 0 (fit_to_screen() shrinks
- * it before it is drawn) */
 static void clamp_xy(int *x, int *y, int w, int h) {
     if (*x + w > SCREEN_WIDTH)
         *x = SCREEN_WIDTH - w;
@@ -72,8 +69,6 @@ static void draw_titlebar_btn(int ax, int ay, int w, int h, const char *label,
                               uint8_t bg) {
     fill_rect(ax, ay, w, h, bg);
     draw_rect(ax, ay, w, h, BLACK);
-    /* drawn, not a font glyph: centred exactly, 2 px strokes to match the
-     * bold title (a 6x6 X; a 1 px underscore low in the box) */
     int s6 = 6, x0 = ax + (w - s6) / 2, y0 = ay + (h - s6) / 2;
     if (label[0] == 'X') {
         for (int i = 0; i < s6; i++) {
@@ -249,7 +244,6 @@ window *wm_register(const window_spec_t *spec) {
 }
 
 // remembered positions: /PREFS/WINDOWS.INI, "<app name>=x,y"
-
 #define POS_FILE "WINDOWS"
 static const char *s_launch_key;
 
@@ -257,7 +251,7 @@ void wm_set_launch_key(const char *name) { s_launch_key = name; }
 
 const char *wm_take_launch_key(void) {
     const char *k = s_launch_key;
-    s_launch_key = NULL; /* only the first window */
+    s_launch_key = NULL;
     return k;
 }
 
@@ -310,7 +304,7 @@ bool wm_saved_pos(const char *name, int *x, int *y) {
     return found;
 }
 
-/* where a remembered window is now (zoomed: where it goes back to) */
+/* where a remembered window is now */
 static void pos_now(const window *w, int *x, int *y) {
     *x = w->zoomed ? w->zx : w->x;
     *y = w->zoomed ? w->zy : w->y;
@@ -339,7 +333,7 @@ void wm_save_positions(void) {
     for (int i = 0; i < win_count; i++)
         if (pos_moved(win_stack[i])) {
             if (!any)
-                app_prefs_begin(POS_FILE); /* one write for all of them */
+                app_prefs_begin(POS_FILE);
             any = true;
             pos_put(win_stack[i]);
         }
@@ -347,10 +341,22 @@ void wm_save_positions(void) {
         app_prefs_end();
 }
 
+void wm_close_loose(void) {
+    window *list[MAX_WINDOWS];
+    int n = 0;
+    for (int i = 0; i < win_count; i++)
+        if (!win_stack[i]->modal_owner && !win_stack[i]->pinned_bottom &&
+            !os_instance_of_window(win_stack[i]))
+            list[n++] = win_stack[i];
+    for (int i = 0; i < n; i++)
+        if (wm_is_registered(list[i]))
+            wm_close(list[i]);
+}
+
 void wm_unregister(window *win) {
     if (!win || !wm_is_registered(win))
         return;
-    if (pos_moved(win) && !g_setup_mode) /* next time it opens here */
+    if (pos_moved(win) && !g_setup_mode)
         pos_put(win);
     dlg_owner_destroyed(win);
     if (win->modal_owner && win->modal_owner->modal_child == win)
@@ -423,13 +429,11 @@ void wm_sync_menubar(menubar *mb) {
     mb->menu_count = 0;
     mb->open_index = -1;
     mb->sub_item = -1;
-    if (mb->owner != fw) { /* another window: its first page */
+    if (mb->owner != fw) {
         mb->owner = fw;
         mb->first = mb->npages = 0;
     }
 
-    /* the desktop's Apps menu comes first on every app's bar: no need to
-     * go back to the desktop to start another app */
     window *desk = NULL;
     for (int i = 0; i < win_count && !desk; i++)
         if (win_stack[i]->pinned_bottom)
@@ -448,13 +452,13 @@ void wm_sync_menubar(menubar *mb) {
             strcmp(mb->menus[mb->menu_count].title, open_title) == 0) {
             mb->menus[mb->menu_count].open = true;
             mb->open_index = mb->menu_count;
-            mb->sub_item = sub; /* the same menu: its submenu stays */
+            mb->sub_item = sub;
         }
         mb->menu_count++;
     }
 }
 
-static bool s_sw_on; /* the Alt+Tab list is up (below) */
+static bool s_sw_on; /* the Alt+Tab list is up */
 static void (*s_overlay)(void *);
 static void *s_overlay_user;
 
@@ -526,7 +530,7 @@ void wm_draw_all(void) {
 
     draw_taskbar();
 
-    if (s_overlay) { /* e.g. an icon being dragged between windows */
+    if (s_overlay) {
         gfx_reset_clip();
         s_overlay(s_overlay_user);
     }
@@ -542,7 +546,6 @@ void wm_clear_overlay(void *user) {
         s_overlay = NULL;
 }
 
-/* the window a click of this frame went down on, as things were then */
 static window *s_click_win;
 
 window *wm_click_window(void) { return s_click_win; }
@@ -565,8 +568,6 @@ static void finish_closes(void);
 void wm_update_all(void) {
     bool click_consumed = false;
     finish_closes();
-    /* before the window acts on it (a button may close or minimize it,
-     * and the click must not then land on what was under it) */
     s_click_win = mouse.left_clicked || mouse.right_clicked
                       ? wm_window_at(mouse.x, mouse.y)
                       : NULL;
@@ -666,7 +667,7 @@ void window_draw(window *win) {
         const char *title = win->title ? win->title : "";
         char title_buf[256], star_buf[256];
         int font = UI_FONT_BOLD;
-        if (win->unsaved && win->save_changes) { /* "*Name": not saved */
+        if (win->unsaved && win->save_changes) {
             snprintf(star_buf, sizeof(star_buf), "*%s", title);
             title = star_buf;
         }
@@ -703,7 +704,6 @@ void window_draw(window *win) {
         return;
     }
 
-    /* app painting and controls stay inside the window */
     gfx_set_clip(win->x, wy, win->w, win->h);
     if (win->on_draw)
         ui_guard(win, call_on_draw, win, NULL, "drawing");
@@ -762,7 +762,7 @@ bool window_update(window *win) {
         return true;
     }
 
-    // double-click on the title bar: WindowShade
+    // double-click on the title bar
     if (mouse.left_clicked && !g_menubar_click_consumed &&
         !win->pinned_bottom && in_titlebar(win, mouse.x, mouse.y)) {
         uint32_t now = time_millis();
@@ -827,7 +827,7 @@ void window_resize(window *win) {
     if (!win->resizing && mouse.left_clicked && mouse.x >= gx &&
         mouse.x < gx + 10 && mouse.y >= gy && mouse.y < gy + 10) {
         win->resizing = true;
-        win->band = g_cfg.outline_drag != 0; /* a frame, not the window */
+        win->band = g_cfg.outline_drag != 0;
         win->bx = win->x;
         win->by = win->y;
         win->bw = win->w;
@@ -835,7 +835,6 @@ void window_resize(window *win) {
     }
 
     if (win->resizing) {
-        /* live: the window itself; outline: the frame's size */
         int *pw = win->band ? &win->bw : &win->w;
         int *ph = win->band ? &win->bh : &win->h;
         if (mouse.left) {
@@ -870,7 +869,7 @@ void window_resize(window *win) {
     }
 }
 
-/* where the pointer was when the drag began (one drag at a time) */
+/* where the pointer was when the drag began */
 static int s_drag_mx, s_drag_my;
 
 void window_dragged(window *win) {
@@ -906,8 +905,6 @@ void window_dragged(window *win) {
                 win->y = win->by;
                 win->band = false;
             }
-            /* dragged to the bottom edge = minimize (no auto-tiling); a
-             * click on a title bar down there isn't a drag */
             int snap_threshold = 2 * TASKBAR_H;
             int mdx = mouse.x - s_drag_mx, mdy = mouse.y - s_drag_my;
             bool moved = mdx * mdx + mdy * mdy > 4 * 4;
@@ -929,8 +926,8 @@ bool wm_is_registered(const window *win) {
     return false;
 }
 
-/* Close button: the window's own handler, else end the app that owns it,
- * else just hide it. */
+/* Close button: the window's own handler, else end the app that owns it, else
+ * just hide it. */
 static void close_now(window *win) {
     win->close_saving = false;
     if (win->on_close)
@@ -940,7 +937,6 @@ static void close_now(window *win) {
 }
 
 // asking to save before closing
-
 void wm_ask_save(window *win, bool (*save)(window *win)) {
     if (win)
         win->save_changes = save;
@@ -949,7 +945,7 @@ void wm_ask_save(window *win, bool (*save)(window *win)) {
 void wm_set_unsaved(window *win, bool unsaved) {
     if (win && win->unsaved != unsaved) {
         win->unsaved = unsaved;
-        wm_invalidate(win); /* (its title's *) */
+        wm_invalidate(win);
     }
 }
 
@@ -974,7 +970,7 @@ static void save_answer(void *user, int choice) {
     window *w = user;
     if (!wm_is_registered(w))
         return;
-    if (choice == 0) { /* Save: closes when saved (wm_finish_closes) */
+    if (choice == 0) { /* Save */
         w->close_saving = true;
         if (w->save_changes)
             w->save_changes(w);
@@ -991,7 +987,7 @@ void wm_close(window *win) {
         close_now(win);
         return;
     }
-    if (win->modal_child) { /* a dialog is open: that first */
+    if (win->modal_child) {
         wm_focus(win->modal_child);
         return;
     }
@@ -1005,8 +1001,6 @@ void wm_close(window *win) {
     dlg_ask(win, "Save changes?", msg, BUTTONS, 3, save_answer, win);
 }
 
-/* Save was picked: once no dialog is open (a Save As may be), it closes
- * if the changes were saved, else it stays (the Save As was cancelled) */
 static void finish_closes(void) {
     for (int i = 0; i < win_count; i++) {
         window *w = win_stack[i];
@@ -1015,7 +1009,7 @@ static void finish_closes(void) {
         w->close_saving = false;
         if (!w->unsaved)
             close_now(w);
-        return; /* (one a frame: the stack may have changed) */
+        return;
     }
 }
 
@@ -1036,12 +1030,11 @@ menu *window_add_menu(window *win, const char *title) {
     return m;
 }
 
-// lazy redraw (see window.h)
-
+// lazy redraw
 uint32_t g_wm_frames[3];
 
-static bool s_force = true;  /* draw everything on the next frame */
-static int s_grace;          /* ... and for this many frames after input */
+static bool s_force = true; /* draw everything on the next frame */
+static int s_grace;
 static uint32_t s_scene_sig; /* the scene the back buffer shows */
 static uint32_t s_bar_sig;
 static bool s_prev_button, s_button;
@@ -1085,7 +1078,7 @@ static uint32_t mix_str(uint32_t h, const char *p) {
     return h * 33u;
 }
 
-/* layout of the whole screen: any change means a full redraw */
+/* layout of the whole screen */
 static uint32_t scene_sig(const menubar *mb) {
     uint32_t h = 5381;
     MIX(win_count);
@@ -1103,7 +1096,7 @@ static uint32_t scene_sig(const menubar *mb) {
             w->resizing << 4 | w->pinned_bottom << 5 | w->visible_buttons << 6 |
             w->resizable << 7 | w->anim_state << 8 | w->anim_frame << 16);
         MIX((uintptr_t)w->modal_child);
-        if (w->visible && w->minimized) { /* its taskbar label */
+        if (w->visible && w->minimized) {
             h = mix_str(h, w->title);
             MIX(w->bar_color << 8 | w->title_color);
         }
@@ -1143,8 +1136,8 @@ static uint32_t window_sig(window *w, bool *custom) {
 
 static uint32_t bar_sig(const menubar *mb) {
     uint32_t h = 5381;
-    char clock[9];
-    menubar_clock_text(clock); /* what the clock shows */
+    char clock[MENUBAR_CLOCK_SZ];
+    menubar_clock_text(clock);
     h = mix_str(h, clock);
     MIX(mb->menu_count);
     for (int i = 0; i < mb->menu_count; i++)
@@ -1167,10 +1160,7 @@ static window *window_under_mouse(void) {
 }
 
 // the outline frame (outline move/resize)
-/*
- * XORed into the back buffer, so drawing it again takes it away: no
- * redraw of what is under it while it moves. */
-static bool s_band_on; /* drawn in the back buffer now */
+static bool s_band_on;
 static int s_bx, s_by, s_bw, s_bh;
 
 static bool band_now(int *x, int *y, int *w, int *h) {
@@ -1209,7 +1199,6 @@ static void xor_vline(int x, int y0, int y1) {
         BACKBUF[y * SCREEN_WIDTH + x] ^= 0x0F;
 }
 
-/* a 2-pixel frame; every pixel exactly once, so it undoes itself */
 static void xor_frame(int x, int y, int w, int h) {
     for (int k = 0; k < 2 && w - 2 * k > 0 && h - 2 * k > 0; k++) {
         int x0 = x + k, y0 = y + k, x1 = x + w - 1 - k, y1 = y + h - 1 - k;
@@ -1225,10 +1214,6 @@ static void xor_frame(int x, int y, int w, int h) {
 }
 
 // Alt+Tab
-/*
- * Hold Alt, press Tab (Shift+Tab backwards) to walk the windows, most
- * recently used first; let go of Alt to switch, Esc to stay. A box in the
- * middle of the screen lists them. Dialogs go with their window. */
 #define SW_MAX 16
 static window *s_sw[SW_MAX];
 static int s_sw_n, s_sw_sel;
@@ -1240,7 +1225,6 @@ static window *top_level(window *w) {
 }
 
 static void sw_collect(void) {
-    /* most recent first: a window counts from its highest dialog too */
     s_sw_n = 0;
     window *cur = top_level(wm_focused_window());
     if (cur && !cur->pinned_bottom)
@@ -1265,7 +1249,7 @@ static void sw_finish(bool go) {
         return;
     window *w = s_sw[s_sw_sel];
     if (!wm_is_registered(w))
-        return; /* closed while the box was up */
+        return;
     if (w->minimized) {
         w->minimized = false;
         if (w->animate_open_close && !g_cfg.reduce_motion) {
@@ -1274,7 +1258,7 @@ static void sw_finish(bool go) {
         }
     }
     wm_focus(w);
-    window *d = w->modal_child; /* its dialog on top of it */
+    window *d = w->modal_child;
     while (d && d->modal_child)
         d = d->modal_child;
     if (d)
@@ -1282,7 +1266,7 @@ static void sw_finish(bool go) {
 }
 
 bool wm_switcher_key(void) {
-    if (s_sw_on && !kb.alt) { /* Alt let go: switch */
+    if (s_sw_on && !kb.alt) {
         sw_finish(true);
         return false;
     }
@@ -1295,7 +1279,7 @@ bool wm_switcher_key(void) {
         if (!s_sw_on) {
             sw_collect();
             if (s_sw_n < 2 && !(s_sw_n == 1 && s_sw[0]->minimized))
-                return false; /* nothing to switch to */
+                return false;
             s_sw_on = true;
             s_sw_sel = 0;
         }
@@ -1304,7 +1288,7 @@ bool wm_switcher_key(void) {
         s_force = true;
         return true;
     }
-    if (s_sw_on) { /* other keys while the box is up */
+    if (s_sw_on) {
         kb.key_pressed = false;
         kb.last_char = 0;
         if (sc == ESC)
@@ -1372,8 +1356,7 @@ int wm_compose(menubar *mb, int *y0, int *y1) {
     s_scene_sig = sig;
     uint32_t bar = bar_sig(mb);
 
-    /* which windows need drawing: their content changed, or a window
-     * below them is drawn (it would paint over them) */
+    /* which windows need drawing */
     static bool draw[MAX_WINDOWS];
     static uint32_t sigs[MAX_WINDOWS];
     bool any = false;
@@ -1399,13 +1382,12 @@ int wm_compose(menubar *mb, int *y0, int *y1) {
                    b->y < w->y + win_shown_h(w) && w->y < b->y + win_shown_h(b);
         }
         if (need && !w->visible_buttons)
-            full = true; /* no frame of its own: not opaque */
+            full = true;
         draw[i] = need;
         any |= need;
     }
 
     if (full) {
-        /* clean before drawing: a paint may ask for the next frame */
         for (int i = 0; i < win_count; i++) {
             win_stack[i]->sig = sigs[i];
             win_stack[i]->dirty = false;
@@ -1427,10 +1409,9 @@ int wm_compose(menubar *mb, int *y0, int *y1) {
     bool band_dirty =
         band != s_band_on ||
         (band && (bx != s_bx || by != s_by || bw != s_bw || bh != s_bh));
-    /* (the pointer is not part of the frame: drivers/pointer.h) */
     if (!any && !bar_dirty && !band_dirty) {
         g_wm_frames[WM_FRAME_NONE]++;
-        return WM_FRAME_NONE; /* the screen is already right */
+        return WM_FRAME_NONE;
     }
 
     int lo = SCREEN_HEIGHT, hi = -1;
@@ -1441,8 +1422,6 @@ int wm_compose(menubar *mb, int *y0, int *y1) {
         if ((y) + (h) - 1 > hi)                                                \
             hi = (y) + (h) - 1;                                                \
     } while (0)
-    /* the frame comes off before anything is drawn (drawing over it would
-     * spoil the XOR), and goes back on after */
     if (s_band_on && (band_dirty || any || bar_dirty)) {
         xor_frame(s_bx, s_by, s_bw, s_bh);
         DAMAGE(s_by, s_bh);
@@ -1460,7 +1439,7 @@ int wm_compose(menubar *mb, int *y0, int *y1) {
             DAMAGE(w->y + MENUBAR_H, win_shown_h(w));
         }
         gfx_reset_clip();
-        draw_taskbar(); /* a tall window can reach under it */
+        draw_taskbar();
         DAMAGE(SCREEN_HEIGHT - TASKBAR_H, TASKBAR_H);
     }
     if (bar_dirty) {
@@ -1482,9 +1461,7 @@ int wm_compose(menubar *mb, int *y0, int *y1) {
     return WM_FRAME_PART;
 }
 
-/* Tests: draw the scene the plain way (nothing lazy) to compare with what
- * the lazy path left in the back buffer. False when it can't be compared
- * (something is animating). */
+/* Tests */
 bool wm_debug_reference(menubar *mb) {
     if (scene_transient(mb))
         return false;

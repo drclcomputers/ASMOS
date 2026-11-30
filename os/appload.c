@@ -45,7 +45,6 @@ static void set_err(const char *why) {
 }
 
 // lookup helpers
-
 static loaded_app_t *find_by_desc(const app_descriptor *d) {
     if (!d)
         return NULL;
@@ -98,26 +97,16 @@ static app_instance_t *instance_from_state(void *state) {
 }
 
 // window ownership
-/*
- * Windows a dynamic app creates are remembered with the app's state, so
- * the close button can end the app (it used to only hide the window and
- * the app kept running, still listed in Monitor) and so leftovers are
- * unregistered when the app goes away. */
 
 #define MAX_DYN_WINDOWS 64
 static struct {
     window *win;
     void *state;
-    char title[40]; /* kernel copy: the app's string is in its memory */
+    char title[40];
 } s_owned[MAX_DYN_WINDOWS];
-static void *s_calling_state; /* state of the app whose code is running */
+static void *s_calling_state;
 
 // per-instance memory
-/*
- * Each .APP instance owns a heap, freed on exit; api->kmalloc/kfree use it.
- * When paging is available, only that app's image and heap are mapped from
- * the frame pool, isolating it from other apps.
- */
 
 #define APP_HEAP_DEFAULT (64u * 1024u)
 #define APP_HEAP_MIN (16u * 1024u)
@@ -134,13 +123,11 @@ typedef struct {
     uint32_t kbytes; /* its block on the kernel heap (0: in the pool) */
 } dyn_inst_t;
 
-/* a file for an instance to open: a copy, the one before dropped */
 static void set_open(dyn_inst_t *di, const char *path) {
     kfree(di->open);
     di->open = path && path[0] ? strdup(path) : NULL;
 }
 
-/* a file for the next instance started (appload_run_named) */
 static char s_next_open[FS_PATH_SZ];
 
 static dyn_inst_t s_inst[MAX_RUNNING_APPS];
@@ -156,7 +143,6 @@ static dyn_inst_t *inst_of(const void *state) {
 
 static void *state_alloc(app_descriptor *d, uint32_t size);
 
-/* pool frames are mapped in the kernel space only: allocate there */
 static void *dyn_state_alloc(app_descriptor *d, uint32_t size) {
     uint32_t cr3 = vmm_current();
     vmm_load_kernel();
@@ -174,19 +160,15 @@ static void *state_alloc(app_descriptor *d, uint32_t size) {
     if (!la || !di)
         return NULL;
     memset(di, 0, sizeof(*di));
-    /* the heap the app asked for (header flags), else 64 KB; failing
-     * that in the frame pool, a block of the kernel heap of that size (a
-     * paint program's canvas needs it); then half that, a quarter...,
-     * then the least that runs */
     uint32_t heap = (la->hdr.flags & ASMA_HEAP_MASK) >> ASMA_HEAP_SHIFT;
     heap = heap ? heap * 16384u : APP_HEAP_DEFAULT;
-    if (la->hdr.flags & ASMA_FLAG_HEAP_SCREEN) /* (its canvas: the screen) */
+    if (la->hdr.flags & ASMA_FLAG_HEAP_SCREEN)
         heap += (uint32_t)(SCREEN_WIDTH * SCREEN_HEIGHT);
     uint32_t want = (size + heap + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     uint32_t least = (size + APP_HEAP_MIN + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     uint32_t bytes = want;
     uint32_t mem = 0;
-    /* (not that much free: half, a quarter... before the least) */
+
     while (!(mem = pmm_alloc_frames(bytes / PAGE_SIZE)) &&
            !(di->mem = (uint8_t *)kmalloc(bytes)) && bytes / 2 > least)
         bytes = (bytes / 2 + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
@@ -224,13 +206,13 @@ static void *state_alloc(app_descriptor *d, uint32_t size) {
                           vmm_grant(di->ctx, (uint32_t)(uintptr_t)la->raw,
                                     la->img_pages, true)))) {
             vmm_destroy_context(di->ctx);
-            di->ctx = NULL; /* runs unprotected rather than not at all */
+            di->ctx = NULL;
         }
     }
     di->state = state;
     di->la = la;
     di->used = true;
-    if (s_next_open[0]) { /* started to open a file */
+    if (s_next_open[0]) {
         set_open(di, s_next_open);
         s_next_open[0] = 0;
     }
@@ -244,7 +226,7 @@ static void dyn_state_free(app_descriptor *d, void *state) {
     dyn_inst_t *di = inst_of(state);
     if (!di)
         return;
-    drop_net_of(state); /* (killed or crashed: destroy didn't run) */
+    drop_net_of(state);
     uint32_t cr3 = vmm_current();
     if (di->ctx && cr3 == di->ctx->pd_phys)
         cr3 = g_kernel_pd_phys;
@@ -260,7 +242,6 @@ static void dyn_state_free(app_descriptor *d, void *state) {
     vmm_switch(cr3);
 }
 
-/* the app's memory calls: its own heap */
 static void *api_kmalloc(uint32_t n) {
     dyn_inst_t *di = inst_of(s_calling_state);
     return di ? heap_alloc(&di->heap, n) : NULL;
@@ -268,16 +249,15 @@ static void *api_kmalloc(uint32_t n) {
 
 static void api_kfree(void *p) {
     dyn_inst_t *di = inst_of(s_calling_state);
-    if (di && p != di->state) /* the state belongs to the OS */
+    if (di && p != di->state)
         heap_free(&di->heap, p);
 }
 
-/* Run app code: its state is "calling", its context loaded. */
 static bool app_call(void *state, void (*fn)(void *, void *), void *a, void *b,
                      appfault_t *f) {
     app_instance_t *inst = instance_from_state(state);
     if (inst && inst->suspended)
-        return true; /* not responding: its code is not called */
+        return true;
     void *prev = s_calling_state;
     uint32_t prev_cr3 = vmm_current();
     dyn_inst_t *di = inst_of(state);
@@ -303,7 +283,6 @@ static void forget_window(window *w) {
             s_owned[i].win = NULL, s_owned[i].state = NULL;
 }
 
-/* unregister every window still owned by this app instance */
 static void drop_windows_of(void *state) {
     for (int i = 0; i < MAX_DYN_WINDOWS; i++)
         if (s_owned[i].win && s_owned[i].state == state) {
@@ -326,7 +305,7 @@ static window *adopt(window *w, bool set_close) {
         return w;
     if (set_close)
         w->on_close = dyn_on_close;
-    w->dyn_state = s_calling_state; /* its control handlers run guarded */
+    w->dyn_state = s_calling_state;
     for (int i = 0; i < MAX_DYN_WINDOWS; i++)
         if (!s_owned[i].win) {
             s_owned[i].win = w;
@@ -355,7 +334,6 @@ static void api_wm_unregister(window *w) {
 }
 
 // guarded callbacks from the UI toolkit
-
 static void on_fault(loaded_app_t *la, void *state, const char *what,
                      const appfault_t *f);
 
@@ -396,8 +374,6 @@ static void hook_menu(void *state, MenuActionUD fn, void *user) {
     guarded(state, call_menu, (void *)fn, user, "a menu command");
 }
 
-/* Menus may only go on the app's own windows; items remember the app so
- * the menubar calls them through the guard with the app's state. */
 static menu *api_add_menu(window *w, const char *title) {
     if (!w || !s_calling_state || w->dyn_state != s_calling_state)
         return NULL;
@@ -409,12 +385,10 @@ static void api_menu_item(menu *m, const char *label, void (*fn)(void *)) {
         return;
     int n = m->item_count;
     menu_add_item_ud(m, (char *)label, fn, s_calling_state);
-    if (m->item_count > n) /* not full */
+    if (m->item_count > n)
         m->items[n].dyn_state = s_calling_state;
 }
 
-/* Context menus: the popup belongs to whichever app fills it; items carry
- * the app's state like window menu items do. */
 static menu *api_popup_menu(void) {
     return s_calling_state ? popup_menu() : NULL;
 }
@@ -429,8 +403,6 @@ static void api_popup_show_for(const control *c) {
         popup_show_for(c);
 }
 
-/* the pointer's shape, this frame: only for the app in front, the mouse
- * over its window (not over another, or a menu: ui/cursor.c) */
 static void api_pointer(int shape) {
     window *w = s_calling_state ? *(window **)s_calling_state : NULL;
     if (w && w == wm_focused_window() && wm_window_at(mouse.x, mouse.y) == w)
@@ -473,14 +445,13 @@ static bool api_file_write(const char *path, const void *buf, int len) {
         return false;
     int n = len ? fs_write(&f, buf, len) : 0;
     fs_close(&f);
-    char dir[FS_PATH_SZ]; /* open views of that folder show it */
+    char dir[FS_PATH_SZ];
     fo_parent(path, dir, sizeof(dir));
     fo_changed(dir);
     return n == len;
 }
 
-// files and folders (API size 6)
-
+// files and folders
 static void to_dirent(const dir_entry_t *e, const char *name, app_dirent_t *o) {
     memset(o, 0, sizeof(*o));
     snprintf(o->name, sizeof(o->name), "%s", name);
@@ -502,7 +473,7 @@ static bool api_list_cb(const dir_entry_t *e, const char *name, void *user) {
     if (l->out && l->n < l->max)
         to_dirent(e, name, &l->out[l->n]);
     else if (l->out)
-        return false; /* full */
+        return false;
     l->n++;
     return true;
 }
@@ -552,8 +523,6 @@ static bool api_rename(const char *path, const char *new_name) {
     return path && new_name && !strchr(new_name, '/') &&
            fo_rename(path, new_name) == NULL;
 }
-
-// API size 7
 
 static bool api_open_request(char *path, int sz) {
     dyn_inst_t *di = inst_of(s_calling_state);
@@ -640,6 +609,8 @@ static const app_time_api_t s_time = {
     .weekday_name = time_weekday_name,
     .alarm_get = api_alarm_get,
     .alarm_set = api_alarm_set,
+    .format_time = cfg_time_text,
+    .format_date = cfg_date_text,
 };
 
 static void api_set_volume(int v) {
@@ -648,8 +619,8 @@ static void api_set_volume(int v) {
     if (v > 255)
         v = 255;
     sb16_set_volume((uint8_t)v, (uint8_t)v);
-    opl2_set_master_volume((uint8_t)(v * 100 / 255));    /* it takes 0..100 */
-    mixer_write(0x26, (uint8_t)((v & 0xF0) | (v >> 4))); /* FM on the SB */
+    opl2_set_master_volume((uint8_t)(v * 100 / 255));
+    mixer_write(0x26, (uint8_t)((v & 0xF0) | (v >> 4)));
 }
 
 static const app_sound_api_t s_sound = {
@@ -789,9 +760,6 @@ static const ui_api_t s_ui = {
     .ask = dlg_ask,
 };
 
-// API table given to v2 apps
-
-/* prefs of the calling app, by its name */
 static const char *calling_name(void) {
     app_instance_t *a = instance_from_state(s_calling_state);
     return a && a->desc ? a->desc->name : NULL;
@@ -814,8 +782,6 @@ static bool api_prefs_set_int(const char *k, int v) {
 }
 
 static void api_quit_self(void *state) {
-    /* NULL: the app whose code is running (in init too, when the window
-     * in front may be anyone's, or a dialog's) */
     if (!state)
         state = s_calling_state ? s_calling_state : ui_active_state();
     app_instance_t *a = instance_from_state(state);
@@ -823,7 +789,6 @@ static void api_quit_self(void *state) {
         os_quit_app(a);
 }
 
-/* size 4: speed */
 static void api_set_lazy(window *w, bool on) {
     if (w && s_calling_state && w->dyn_state == s_calling_state) {
         w->lazy_custom = on;
@@ -844,13 +809,12 @@ static uint32_t api_speed_flags(void) {
            (g_cfg.no_tooltips ? SPEED_NO_TIPS : 0);
 }
 
-// .BMP pictures (API size 11)
-
+// .BMP pictures
 static const char *api_bmp_save(const char *path, const uint8_t *pix, int w,
                                 int h, int stride, const uint8_t (*pal)[3],
                                 int colors) {
     const char *e = bmp_save(path, pix, w, h, stride, pal, colors);
-    char dir[FS_PATH_SZ]; /* open views of that folder show it */
+    char dir[FS_PATH_SZ];
     if (path && !e) {
         fo_parent(path, dir, sizeof(dir));
         fo_changed(dir);
@@ -868,8 +832,7 @@ static const app_bmp_api_t s_bmp = {
     .save = api_bmp_save,
 };
 
-// the network: an app's lookups and connections, cut when it ends
-
+// the network: an app's lookups and connections
 static void *s_sock_owner[NET_MAX_SOCKETS];
 static void *s_dns_owner[8];
 
@@ -935,7 +898,6 @@ static void api_tcp_abort(int sock) {
     tcp_abort(sock);
 }
 
-/* the app ended: what it left open */
 static void drop_net_of(void *state) {
     for (int i = 0; i < NET_MAX_SOCKETS; i++)
         if (s_sock_owner[i] == state) {
@@ -1064,11 +1026,9 @@ static const os_api_t s_api = {
 };
 
 // guarded trampolines
-
 typedef void (*v1_fn)(void *state);
 typedef void (*v2_fn)(const os_api_t *api, void *state);
 
-/* adapters so appguard can call either ABI with a uniform (a,b) shape */
 static void call_v1(void *fn, void *state) { ((v1_fn)fn)(state); }
 static void call_v2(void *fn, void *state) { ((v2_fn)fn)(&s_api, state); }
 
@@ -1082,7 +1042,7 @@ static void hex8(char *o, uint32_t v) {
 
 static void on_fault(loaded_app_t *la, void *state, const char *what,
                      const appfault_t *f) {
-    if (f->vector == APPFAULT_STOPPED) { /* watchdog: hold it for Monitor */
+    if (f->vector == APPFAULT_STOPPED) {
         app_instance_t *si = instance_from_state(state);
         if (si) {
             si->suspended = true;
@@ -1103,7 +1063,7 @@ static void on_fault(loaded_app_t *la, void *state, const char *what,
     hex8(cr2, f->cr2);
     hex8(off, f->eip - (uint32_t)la->code_base);
 
-    if (f->vector == 14) { /* say what the memory protection caught */
+    if (f->vector == 14) {
         if (f->cr2 < 0x1000)
             kind = "NULL pointer";
         else if (pmm_owns(f->cr2))
@@ -1121,13 +1081,12 @@ static void on_fault(loaded_app_t *la, void *state, const char *what,
 
     bool killed = f->vector == APPFAULT_KILLED;
     if (!killed)
-        la->faulted = true;       /* a crash disables the image; a hang just the
-                                     instance */
-    uint32_t cr3 = vmm_current(); /* may be another app's context (nested) */
+        la->faulted = true;
+    uint32_t cr3 = vmm_current();
     vmm_load_kernel();
     app_instance_t *inst = instance_from_state(state);
     if (inst) {
-        inst->suspended = true; /* its destroy is not run */
+        inst->suspended = true;
         window *w = os_instance_window(inst);
         if (w) {
             forget_window(w);
@@ -1160,8 +1119,6 @@ static void run_entry(app_descriptor *d, uint32_t off, void *state,
         on_fault(la, state, what, &f);
 }
 
-/* The OS calls descriptor hooks with only `state`; recover the descriptor
- * from the running instance. */
 static app_descriptor *desc_from_state(void *state) {
     app_instance_t *a = instance_from_state(state);
     return a ? a->desc : NULL;
@@ -1186,12 +1143,11 @@ static void tramp_destroy(void *state) {
     loaded_app_t *la = find_by_desc(d);
     if (la)
         run_entry(d, la->hdr.entry_destroy, state, "destroy");
-    drop_windows_of(state); /* whatever the app forgot to unregister */
-    drop_net_of(state);     /* and its connections */
+    drop_windows_of(state);
+    drop_net_of(state);
 }
 
 // unload
-
 static void free_slot(loaded_app_t *la) {
     os_uninstall_app(&la->desc);
     if (la->raw && la->img_pages)
@@ -1224,7 +1180,6 @@ bool appload_unload(app_descriptor *desc) {
 }
 
 // validation
-
 static bool ends_with_app(const char *s) {
     size_t n = strlen(s);
     if (n < 4 || s[n - 4] != '.')
@@ -1233,7 +1188,6 @@ static bool ends_with_app(const char *s) {
     return a == 'a' && b == 'p' && c == 'p';
 }
 
-/* returns NULL if OK, else reason */
 static const char *validate(asma_header_t *h, uint32_t file_size) {
     if (h->magic != ASMA_MAGIC)
         return "Not an .APP package (bad magic).";
@@ -1245,7 +1199,7 @@ static const char *validate(asma_header_t *h, uint32_t file_size) {
         return "Corrupt .APP header size.";
     if (h->flags & ~ASMA_FLAGS_KNOWN)
         return "Unknown .APP flags.";
-    if (!v2) { /* v1 has no v2 fields */
+    if (!v2) {
         h->reloc_offset = h->reloc_count = h->bss_size = 0;
         h->flags &= ~ASMA_FLAG_WINDOW_FIRST;
         if (h->entry_destroy == 0)
@@ -1283,7 +1237,6 @@ static const char *cpu_name(int family) {
     return family <= 3 ? "386" : family == 4 ? "486" : "Pentium";
 }
 
-/* "4 MB", or "640 KB" when it isn't whole megabytes */
 static void ram_text(char *out, int sz, uint32_t kb) {
     if (kb % 1024 == 0)
         snprintf(out, sz, "%u MB", kb / 1024);
@@ -1291,13 +1244,11 @@ static void ram_text(char *out, int sz, uint32_t kb) {
         snprintf(out, sz, "%u KB", kb);
 }
 
-/* NULL if this computer has what the app needs, else why not */
 static const char *unmet_needs(const asma_needs_t *n, const char *app) {
     static char why[160];
     int cpu = cpu_family();
     uint32_t ram_kb = g_ram_bytes / 1024, need_kb = (uint32_t)n->ram_64k * 64;
     bool cpu_ok = !n->cpu || cpu >= n->cpu;
-    /* (a BIOS may keep a little for itself: 256 KB less still counts) */
     bool ram_ok = !need_kb || ram_kb + 256 >= need_kb;
     if (cpu_ok && ram_ok)
         return NULL;
@@ -1318,7 +1269,6 @@ static const char *unmet_needs(const asma_needs_t *n, const char *app) {
 }
 
 // load
-
 static bool read_exact(fat_file_t *f, void *buf, uint32_t n) {
     uint8_t *p = (uint8_t *)buf;
     while (n) {
@@ -1333,7 +1283,7 @@ static bool read_exact(fat_file_t *f, void *buf, uint32_t n) {
 }
 
 app_descriptor *appload_load(const char *path) {
-    wd_busy(); /* reading (maybe from floppy) and relocating */
+    wd_busy();
     g_ctl_invoke_hook = hook_ctl;
     g_app_call_hook = hook_call;
     g_dlg_call_hook = hook_dlg;
@@ -1352,7 +1302,6 @@ app_descriptor *appload_load(const char *path) {
     uint32_t fsize = f.entry.file_size;
     uint16_t mdate = f.entry.modify_date, mtime = f.entry.modify_time;
 
-    /* cached? reuse if unchanged, hot-reload if changed and idle */
     loaded_app_t *old = find_by_path(path);
     if (old) {
         if (old->file_size == fsize && old->mod_date == mdate &&
@@ -1364,7 +1313,7 @@ app_descriptor *appload_load(const char *path) {
             fs_close(&f);
             set_err("Newer file on disk, but the app is running. Close it "
                     "to reload.");
-            return &old->desc; /* keep running the loaded version */
+            return &old->desc;
         }
         free_slot(old);
     }
@@ -1398,7 +1347,7 @@ app_descriptor *appload_load(const char *path) {
         return NULL;
     }
 
-    /* what it needs: a CPU, an amount of RAM */
+    /* what it needs */
     if (h.version == ASMA_VERSION_2 && h.header_size >= ASMA_HEADER_NEEDS) {
         asma_needs_t need;
         if (!read_exact(&f, &need, sizeof(need))) {
@@ -1428,8 +1377,6 @@ app_descriptor *appload_load(const char *path) {
     }
 
     uint32_t image = h.code_size + h.bss_size;
-    /* the image goes to the frame pool (whole pages an app context can
-     * map), else to the kernel heap */
     uint32_t img_pages = (image + PAGE_SIZE - 1) / PAGE_SIZE;
     uint8_t *raw = (uint8_t *)(uintptr_t)pmm_alloc_frames(img_pages);
     if (!raw) {
@@ -1492,7 +1439,7 @@ app_descriptor *appload_load(const char *path) {
     slot->mod_date = mdate;
     slot->mod_time = mtime;
     slot->path = strdup(path);
-    if (!slot->path) { /* (no room even for its name) */
+    if (!slot->path) {
         free_slot(slot);
         set_err("Not enough memory to load the app.");
         return NULL;
@@ -1527,7 +1474,6 @@ app_instance_t *appload_launch(const char *path) {
         return NULL;
     loaded_app_t *la = find_by_desc(d);
     if (la && la->faulted && !has_instances(d)) {
-        /* crashed earlier: reload fresh copy from disk */
         char p[FS_PATH_SZ];
         snprintf(p, sizeof(p), "%s", la->path);
         free_slot(la);
@@ -1535,7 +1481,7 @@ app_instance_t *appload_launch(const char *path) {
         if (!d)
             return NULL;
     }
-    s_err[0] = 0; /* (no memory for it: os_launch_app says so itself) */
+    s_err[0] = 0;
     return os_launch_app(d);
 }
 
@@ -1547,13 +1493,12 @@ app_descriptor *appload_find(const char *name) {
 }
 
 // apps by name, in /APPS
-
 typedef struct {
     const char *name, *dir;
     char *out;
     int sz;
     bool found;
-    char sub[8][FS_NAME_SZ]; /* folders to look in after the files */
+    char sub[8][FS_NAME_SZ];
     int nsub;
 } named_t;
 
@@ -1604,7 +1549,6 @@ static bool find_in(const char *dir, const char *name, char *out, int sz,
 bool appload_find_named(const char *name, char *out, int sz) {
     if (!name || !name[0])
         return false;
-    /* a loaded one: its file (fast, and the same copy) */
     for (int i = 0; i < MAX_LOADED_APPS; i++)
         if (s_loaded[i].loaded && !strcasecmp(s_loaded[i].hdr.name, name)) {
             dir_entry_t de;
@@ -1624,7 +1568,7 @@ bool appload_run_named(const char *name, const char *file) {
     if (file)
         snprintf(s_next_open, sizeof(s_next_open), "%s", file);
     app_instance_t *a = appload_launch(path);
-    if (a && s_next_open[0]) { /* not taken: it was running already */
+    if (a && s_next_open[0]) {
         dyn_inst_t *di = inst_of(a->state);
         if (di)
             set_open(di, s_next_open);
@@ -1636,8 +1580,6 @@ bool appload_run_named(const char *name, const char *file) {
 }
 
 // directory scan
-
-/* the name in a .APP's header, without loading it (the Apps menu) */
 bool appload_peek_name(const char *path, char *out, int max) {
     fat_file_t f;
     asma_header_t h;
@@ -1697,7 +1639,6 @@ int appload_scan_dir(const char *dir_path) {
 }
 
 // open helpers
-
 bool appload_try_open(const char *p) {
     s_err[0] = 0;
     if (!p || !p[0])
@@ -1711,7 +1652,7 @@ bool appload_try_open(const char *p) {
 
     for (int i = 0; dirs[i]; i++) {
         if (i == 0 && p[0] != '/')
-            continue; /* bare names only get prefixed */
+            continue;
         if (ext)
             snprintf(t, sizeof(t), "%s%s", dirs[i], p);
         else
@@ -1719,9 +1660,6 @@ bool appload_try_open(const char *p) {
         if (i == 0 && !ext)
             continue;
 
-        /* does it exist, and is it a real package? Desktop shortcuts are
-         * also named NAME.APP but are not packages: skip them silently so
-         * the caller falls back to the built-in app of that name. */
         fat_file_t f;
         if (!fs_open(t, &f))
             continue;
@@ -1733,7 +1671,6 @@ bool appload_try_open(const char *p) {
 
         if (appload_launch(t))
             return true;
-        /* found but unusable: report this, not "not found" */
         if (!first_err[0])
             snprintf(first_err, sizeof(first_err), "%s", s_err);
     }
@@ -1741,7 +1678,7 @@ bool appload_try_open(const char *p) {
         snprintf(s_err, sizeof(s_err), "%s", first_err);
         dlg_message(NULL, "App Load Failed", s_err);
         s_err[0] = 0;
-        return true; /* handled: don't fall through to "not found" */
+        return true;
     }
     return false;
 }

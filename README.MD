@@ -1,7 +1,7 @@
 ASMOS - x86 Operating System
 =============================================================================
 
-Version 3.9.4
+Version 4.0.2
 
 A 32-bit x86 OS for the 386 era, written from scratch in assembly and C. No
 external kernel libraries. It looks and feels like a desktop from around
@@ -67,6 +67,15 @@ Features
   and DOS (437: box drawing, blocks, Greek). Settings > Display >
   Characters picks the one in use. Character Map shows them all; Alt and a
   code on the number pad types one anywhere (Alt+0233).
+- **Users**: up to 8, each with their own desktop, wallpaper, colours,
+  mouse, volume, screen saver, clock look and app settings; a password
+  (optional) and a small picture on the login screen. Action > Log Off...
+  and Sleep (the screen saver, then your password). Administrators also
+  change the screen, Start in the GUI, memory protection, the maths chip
+  and Large display. Settings > System > Users... (see the limits: not
+  security).
+- **Clock**: 24 or 12 hours (AM/PM) and the date's order (28/11/2026,
+  11/28/2026, 2026-11-28), in Settings > Clock.
 - **Mouse**: a PS/2 or serial (COM) mouse. Settings > Devices, double-click
   the mouse: the pointer's speed, the double-click speed (with a box to
   try it on) and the buttons swapped for the left hand.
@@ -262,7 +271,10 @@ The full walk-through: [docs/BOOT_AND_SETUP.md](docs/BOOT_AND_SETUP.md).
    said yes to in step 5.
 7. Sound (on or off, the start-up chime) and the printer (its kind, its
    port).
-8. Install. Take the floppy out and press Restart.
+8. Your user: a name (the administrator) and a password, or none (then
+   ASMOS starts without asking). Not asked when updating a disk that has
+   users.
+9. Install. Take the floppy out and press Restart.
 
 To add or take out apps later, start the computer from the setup floppy
 again: when the hard disk has ASMOS, Setup asks first whether to change
@@ -304,6 +316,7 @@ The bundled apps:
 | Print Queue                                                       | the printer's jobs (from Settings > Printers)             |
 | Joystick                                                          | calibrate the game port's stick (Settings > Devices)      |
 | Mouse                                                             | pointer and double-click speed (Settings > Devices)       |
+| Users                                                             | who logs on, passwords, pictures (Settings > System)      |
 | ASMDraw                                                           | paint: 11 tools, selection, .PIC and .BMP, 24 colours     |
 | Help                                                              | the help pages of every app                               |
 | Character Map                                                     | every character of the code page, to copy                 |
@@ -496,6 +509,11 @@ Known limitations
   stops the desktop, until the hourglass shows and you end it.
 - **Everything runs in ring 0.** App memory protection keeps apps from
   writing outside their own memory, but they are not separate processes.
+- **Users are profiles, not security.** A password only keeps others off
+  the login screen: any app can read any file (FAT has no owners) and
+  USERS.INI holds a weak hash. Each user's desktop and settings are in
+  /USERS/<name> (the first user's: /DESKTOP, /PREFS, ASMOS.CFG). Started
+  in the text shell, there is no login.
 - **File systems**: FAT12 and FAT16 only. No FAT32, NTFS or ext2. One
   partition of up to 2 GB per disk. Setup puts it at sector 63.
 - **Disks**: IDE/ATA hard disks (PIO, no DMA), at most 2 used (HDA, HDB).

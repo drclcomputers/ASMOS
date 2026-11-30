@@ -17,6 +17,7 @@
 #include "os/api.h"
 #include "os/os.h"
 #include "os/print.h"
+#include "os/users.h"
 #include "os/watchdog.h"
 #include "ui/desktop.h"
 #include "ui/menubar.h"
@@ -28,7 +29,8 @@
  *
  *   install:  Welcome, Disk, How (erase/keep, screen), Parts (network?
  *             media? games?), Size (Minimal..Custom), [Custom], Settings,
- *             Confirm, Work, Done
+ *             [User: the administrator, unless the disk has users], Confirm,
+ *             Work, Done
  *   change:   Welcome, Parts, Custom, Confirm, Work, Done */
 
 enum {
@@ -39,6 +41,7 @@ enum {
     P_SIZE,
     P_CUSTOM,
     P_SETTINGS,
+    P_USER,
     P_CONFIRM,
     P_WORK,
     P_DONE,
@@ -48,7 +51,7 @@ enum { S_ERASE, S_BOOT, S_FILES, S_SETTINGS, S_CHANGE, S_END };
 enum { SZ_MIN, SZ_MEDIUM, SZ_FULL, SZ_CUSTOM };
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     int page, want;
     control *list, *erase, *keep, *vmode, *bar, *msg;
     inst_disk_t disk[2];
@@ -64,7 +67,7 @@ typedef struct {
     inst_part_t parts[INST_PARTS_MAX];
     int nparts;
     bool pick[INST_PARTS_MAX]; /* to be there afterwards */
-    bool had[INST_PARTS_MAX];  /* there now (an update, a change) */
+    bool had[INST_PARTS_MAX];  /* ones that exist now */
     control *c_app[INST_PARTS_MAX];
     bool net, media, games, picked; /* picked: Custom's ticks made */
     control *c_net, *c_media, *c_games;
@@ -73,7 +76,10 @@ typedef struct {
     /* the settings */
     inst_settings_t set;
     control *c_sound, *c_chime, *c_ptype, *c_pport;
-    bool net_was; /* (a change: networking on before) */
+    bool net_was;
+    bool ask_user;
+    char uname[USER_NAME_MAX + 1], upw[32];
+    control *c_uname, *c_upw, *c_upw2;
 } setup_t;
 
 app_descriptor setup_app;
@@ -83,7 +89,6 @@ void desktop_refresh_apps_menu(void);
 #define H 150
 
 // helpers
-
 static void text(setup_t *s, int y, const char *t) {
     ctl_label(s->win, 10, y, W - 20, 10, t, 0);
 }
@@ -100,8 +105,7 @@ static void grey(setup_t *s, int x, int y, const char *t) {
 
 static control *button(setup_t *s, int x, const char *t, int id,
                        ctl_handler h) {
-    control *b =
-        ctl_button(s->win, x, H - 38, 66, 14, t, id, h); /* client: H - 20 */
+    control *b = ctl_button(s->win, x, H - 38, 66, 14, t, id, h);
     b->user = s;
     return b;
 }
@@ -149,7 +153,6 @@ static bool running_from(int unit) {
 static void go_page(setup_t *s, int page) { s->want = page; }
 
 // the apps
-
 static uint8_t target(const setup_t *s) {
     return s->change ? DRIVE_HDA : (uint8_t)s->unit;
 }
@@ -188,7 +191,6 @@ static void read_had(setup_t *s) {
         s->had[k] = there && inst_part_installed(d, &s->parts[k]);
         any_had |= s->had[k];
     }
-    /* the questions start from what is there (else: yes) */
     s->net = s->media = s->games = true;
     if (any_had) {
         bool g[4] = {false};
@@ -205,14 +207,12 @@ static void read_had(setup_t *s) {
     s->picked = false;
 }
 
-/* the ticks for a size (within the answers) */
+/* the ticks for a chosen size */
 static void pick_size(setup_t *s) {
     for (int k = 0; k < s->nparts; k++)
         s->pick[k] = group_ok(s, k) && s->parts[k].size <= s->size;
 }
 
-/* Custom's ticks, the first time: what is there (an update, a change), a
- * group newly said yes to all of it; else Minimal's */
 static void pick_custom(setup_t *s) {
     bool any_had = false;
     for (int k = 0; k < s->nparts; k++)
@@ -246,7 +246,7 @@ static void read_answers(setup_t *s) {
         bool net = ctl_value(s->c_net), media = ctl_value(s->c_media),
              games = ctl_value(s->c_games);
         if (net != s->net || media != s->media || games != s->games)
-            s->picked = false; /* (Custom's ticks: made again) */
+            s->picked = false;
         s->net = net;
         s->media = media;
         s->games = games;
@@ -257,6 +257,10 @@ static void read_answers(setup_t *s) {
     for (int k = 0; k < s->nparts; k++)
         if (s->c_app[k])
             s->pick[k] = ctl_value(s->c_app[k]) != 0;
+    if (s->c_uname) {
+        strlcpy(s->uname, ctl_text(s->c_uname), sizeof(s->uname));
+        strlcpy(s->upw, ctl_text(s->c_upw), sizeof(s->upw));
+    }
     if (s->c_sound) {
         s->set.sound = ctl_value(s->c_sound) != 0;
         s->set.chime = ctl_value(s->c_chime) != 0;
@@ -264,8 +268,6 @@ static void read_answers(setup_t *s) {
         s->set.printer_port = (uint8_t)list_sel(s->c_pport);
     }
 }
-
-// the way through
 
 static int next_of(const setup_t *s, int page) {
     switch (page) {
@@ -282,6 +284,8 @@ static int next_of(const setup_t *s, int page) {
     case P_CUSTOM:
         return s->change ? P_CONFIRM : P_SETTINGS;
     case P_SETTINGS:
+        return s->ask_user ? P_USER : P_CONFIRM;
+    case P_USER:
         return P_CONFIRM;
     default:
         return page;
@@ -297,7 +301,7 @@ static int back_of(const setup_t *s, int page) {
     case P_SETTINGS:
         return s->size == SZ_CUSTOM ? P_CUSTOM : P_SIZE;
     case P_CONFIRM:
-        return s->change ? P_CUSTOM : P_SETTINGS;
+        return s->change ? P_CUSTOM : s->ask_user ? P_USER : P_SETTINGS;
     case P_FAILED:
         return P_WELCOME;
     default:
@@ -306,7 +310,6 @@ static int back_of(const setup_t *s, int page) {
 }
 
 // buttons
-
 static void act(setup_t *s, int id) {
     read_answers(s);
     switch (id) {
@@ -348,11 +351,24 @@ static void act(setup_t *s, int id) {
             s->keep_files = ctl_value(s->keep) != 0;
             s->video = s_modes[ctl_value(s->vmode) % VIDEO_MODES];
             read_had(s);
+            char up[FS_PATH_SZ];
+            dir_entry_t ude;
+            snprintf(up, sizeof(up), "%s%s", g_drive_paths[target(s)],
+                     USERS_FILE);
+            s->ask_user = !(s->keep_files && fs_find(up, &ude));
             s->set.network = true;
         } else if (s->page == P_PARTS) {
             if (s->change) {
                 if (!s->picked)
                     pick_custom(s);
+            }
+        } else if (s->page == P_USER) {
+            const char *e = users_name_problem(s->uname);
+            if (!e && strcmp(s->upw, ctl_text(s->c_upw2)))
+                e = "The two passwords are not the same.";
+            if (e) {
+                dlg_message(s->win, "Setup", e);
+                return;
             }
         } else if (s->page == P_SIZE) {
             if (s->size == SZ_CUSTOM) {
@@ -371,7 +387,7 @@ static void act(setup_t *s, int id) {
         s->err = NULL;
         go_page(s, P_WORK);
         return;
-    case 5: /* Restart: as Apps > Restart does */
+    case 5: /* Restart */
         power_anim_run(true);
         cpu_reset();
         return;
@@ -384,27 +400,27 @@ static void on_btn(control *c, int ev) {
 }
 
 static void on_list(control *c, int ev) {
-    if (ev == EV_SUBMIT) /* double-click / Enter: Continue */
+    if (ev == EV_SUBMIT)
         act(c->user, 3);
 }
 
-/* a tick changed: the total again */
+/* a tick changed -> recalculate total */
 static void show_total(setup_t *s);
 static void on_app(control *c, int ev) {
-    if (ev == EV_CHANGE) { /* (a check box: ticked or not) */
+    if (ev == EV_CHANGE) {
         read_answers(c->user);
         show_total(c->user);
     }
 }
 
 // pages
-
 static void clear(setup_t *s) {
     while (s->win->controls)
         ctl_destroy(s->win->controls);
     s->list = s->erase = s->keep = s->vmode = s->bar = s->msg = NULL;
     s->mode_change = s->c_net = s->c_media = s->c_games = NULL;
     s->c_sound = s->c_chime = s->c_ptype = s->c_pport = NULL;
+    s->c_uname = s->c_upw = s->c_upw2 = NULL;
     memset(s->c_size, 0, sizeof(s->c_size));
     memset(s->c_app, 0, sizeof(s->c_app));
 }
@@ -541,7 +557,7 @@ static void page_parts(setup_t *s) {
     continue_button(s, "Continue", 3);
 }
 
-/* the size: Minimal, Medium, Full (within the answers), Custom */
+/* the size: Minimal, Medium, Full, Custom */
 static void page_size(setup_t *s) {
     static const char *const NAME[3] = {"Minimal", "Medium", "Full"};
     bold(s, 6, "How much of ASMOS?");
@@ -561,7 +577,6 @@ static void page_size(setup_t *s) {
                 continue;
             kb += s->parts[k].kb;
             n++;
-            /* (each size: what it adds) */
             if (s->parts[k].size == z && z < SZ_FULL && shown < 6) {
                 if (what[0])
                     strlcat(what, ", ", sizeof(what));
@@ -621,7 +636,7 @@ static void page_custom(setup_t *s) {
     continue_button(s, "Continue", 3);
 }
 
-/* sound and the printer (the rest: Settings) */
+/* sound and the printer */
 static void page_settings(setup_t *s) {
     bold(s, 6, "Sound and printer");
     s->c_sound = ctl_check(s->win, 10, 22, W - 20,
@@ -649,7 +664,25 @@ static void page_settings(setup_t *s) {
     continue_button(s, "Continue", 3);
 }
 
-/* the names of the apps going in (in) or out, "A, B, C" */
+/* the default user: an administrator */
+static void page_user(setup_t *s) {
+    bold(s, 6, "Your user");
+    text(s, 20, "You are the administrator: you can add users later");
+    text(s, 31, "(Settings > System > Users). A password is optional.");
+    text(s, 50, "Name:");
+    s->c_uname =
+        ctl_edit(s->win, 80, 48, 120, 12, s->uname, USER_NAME_MAX, 0, NULL);
+    text(s, 65, "Password:");
+    s->c_upw = ctl_edit(s->win, 80, 63, 120, 12, s->upw, 31, ES_PASSWORD, NULL);
+    text(s, 80, "Again:");
+    s->c_upw2 =
+        ctl_edit(s->win, 80, 78, 120, 12, s->upw, 31, ES_PASSWORD, NULL);
+    grey(s, 80, 94, "No password: ASMOS starts without asking.");
+    button(s, 10, "Back", 2, on_btn);
+    continue_button(s, "Continue", 3);
+    ctl_focus(s->c_uname);
+}
+
 static void changes(const setup_t *s, bool in, char *out, int sz) {
     out[0] = 0;
     for (int k = 0; k < s->nparts; k++)
@@ -719,6 +752,11 @@ static void page_confirm(setup_t *s) {
              PRN_TYPE_NAMES[s->set.printer_type % PRN_TYPES],
              s->set.printer_port + 1);
     text(s, 83, t);
+    if (s->ask_user) {
+        snprintf(t, sizeof(t), "User: %s, administrator, %s.", s->uname,
+                 s->upw[0] ? "a password" : "no password");
+        text(s, 94, t);
+    }
     button(s, 10, "Back", 2, on_btn);
     continue_button(s, "Install", 4);
 }
@@ -807,6 +845,9 @@ static void build(setup_t *s) {
     case P_SETTINGS:
         page_settings(s);
         break;
+    case P_USER:
+        page_user(s);
+        break;
     case P_CONFIRM:
         page_confirm(s);
         break;
@@ -824,8 +865,6 @@ static void build(setup_t *s) {
 }
 
 // the install
-
-/* inside a long step: the bar moves on the screen now */
 static void progress(void *user, int pct, const char *what) {
     setup_t *s = user;
     ctl_set_value(s->bar, pct);
@@ -858,7 +897,7 @@ static void work(setup_t *s) {
     case S_FILES:
         s->err = inst_copy_files_parts(unit, SETUP_KERNEL, SETUP_ZIP, s->parts,
                                        s->nparts, s->pick, progress, s);
-        /* (an update: what was unticked goes) */
+        /* what was unticked goes */
         if (!s->err && s->keep_files)
             s->err = inst_change_parts(unit, SETUP_ZIP, s->parts, s->nparts,
                                        s->pick, NULL, NULL);
@@ -866,14 +905,16 @@ static void work(setup_t *s) {
     case S_SETTINGS:
         progress(s, 99, "Saving the settings");
         s->err = inst_write_settings(unit, &s->set);
-        s->step = S_END - 1; /* (S_CHANGE: not this way) */
+        if (!s->err && s->ask_user)
+            s->err = users_write_first(g_drive_paths[unit], s->uname, s->upw);
+        s->step = S_END - 1;
         break;
     case S_CHANGE:
         s->err = inst_change_parts(DRIVE_HDA, SETUP_ZIP, s->parts, s->nparts,
                                    s->pick, progress, s);
         if (!s->err && s->net != s->net_was) {
             s->err = inst_write_network(DRIVE_HDA, s->net);
-            if (!g_setup_mode) /* (running from HDA: its settings too) */
+            if (!g_setup_mode) /* (running from disk) */
                 g_cfg.networking_enabled = s->net;
         }
         desktop_refresh_apps_menu();
@@ -889,15 +930,14 @@ static void work(setup_t *s) {
     }
 }
 
-// app
-
+// The app
 static void setup_frame(void *state) {
     setup_t *s = state;
     if (!s->win)
         return;
     if (s->want != s->page) {
         build(s);
-        return; /* drawn before the work starts */
+        return;
     }
     if (s->page == P_WORK && !s->err)
         work(s);
@@ -917,6 +957,7 @@ static void setup_init(void *state) {
     s->set.chime = g_cfg.play_bootchime != 0;
     s->set.printer_type = g_cfg.printer_type;
     s->set.printer_port = g_cfg.printer_port;
+    strlcpy(s->uname, "Admin", sizeof(s->uname));
 }
 
 app_descriptor setup_app = {

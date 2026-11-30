@@ -12,15 +12,18 @@
 #include "drivers/mousemove.h"
 #include "os/help.h"
 #include "os/meminfo.h"
+#include "os/users.h"
 #include "os/watchdog.h"
 #include "ui/cursor.h"
 #include "ui/desktop_fs.h"
 #include "ui/dialogs.h"
 #include "ui/fileops.h"
 #include "ui/icons.h"
+#include "ui/login.h"
 #include "ui/menubar.h"
 #include "ui/netconn.h"
 #include "ui/popup.h"
+#include "ui/saver.h"
 #include "ui/uifont.h"
 #include "ui/window.h"
 
@@ -43,7 +46,6 @@
 #include "lib/cpu.h"
 #include "lib/pmm.h"
 
-/* Defined in apps/filef.c (apps have no public headers). */
 void ff_open_dir_pub(uint16_t cluster, const char *path);
 bool ff_folder_at(int mx, int my, char *out, int sz);
 #include "lib/graphics.h"
@@ -76,7 +78,6 @@ void draw_wallpaper_pattern(void) {
         break;
     case WALLPAPER_VERTICAL_STRIPES:
     case WALLPAPER_DOTS: {
-        /* build one row, then copy it: whole rows at memcpy speed */
         static uint8_t row[800];
         bool dots = g_cfg.wallpaper_pattern == WALLPAPER_DOTS;
         for (int x = 0; x < SCREEN_WIDTH; x++)
@@ -89,7 +90,6 @@ void draw_wallpaper_pattern(void) {
         break;
     }
     case WALLPAPER_CUSTOM: {
-        /* eight rows across the screen, then copies of them */
         uint8_t *rows = kmalloc(8 * SCREEN_WIDTH);
         if (!rows) {
             clear_screen(main_col);
@@ -115,18 +115,15 @@ void draw_wallpaper_pattern(void) {
 #define DESK_ORIGIN_Y MENUBAR_H
 
 static int s_drag_idx = -1;
-static int s_press_idx = -1, s_press_x, s_press_y; /* button-down spot */
+static int s_press_idx = -1, s_press_x, s_press_y;
 static int s_drag_off_x = 0;
 static int s_drag_off_y = 0;
 static int s_last_click_idx = -1;
 static uint32_t s_last_click_tick = 0;
 
 // shut down / restart
-
-/* Show a final status while saving settings, flushing floppies, and stopping
- * drives; the caller then powers off or restarts. */
 void power_anim_run(bool is_restart) {
-    wd_stop(); /* no pointer from here on */
+    wd_stop();
     const char *msg = is_restart ? "Restarting..." : "Shutting down...";
     uint8_t col = is_restart ? LIGHT_GREEN : LIGHT_CYAN;
     clear_screen(BLACK);
@@ -136,7 +133,7 @@ void power_anim_run(bool is_restart) {
     blit();
     uint32_t t0 = time_millis();
 
-    cfg_save();          /* (not in Setup: nothing is installed yet) */
+    cfg_save();
     wm_save_positions(); /* the open windows come back there */
     bool spun = false;
     for (uint8_t d = 0; d < 2; d++) {
@@ -145,21 +142,19 @@ void power_anim_run(bool is_restart) {
         fdd_motor_off(d);
     }
     ata_park(!is_restart);
-    if (spun) /* a floppy motor takes a moment to run down */
+    if (spun)
         sleep_ms(700);
     uint32_t took = time_millis() - t0;
-    if (took < 1000) /* long enough to read it */
+    if (took < 1000)
         sleep_ms(1000 - took);
 }
 
 // open item
-
 static void launch_app_ud(void *userdata) {
     os_launch_app((app_descriptor *)userdata);
 }
 
-/* Drives open their root in FileF; everything else follows the shared
- * open-by-type rules (ui/fileops). */
+/* Drives open their root in FileF */
 static void open_item(int idx) {
     desktop_item_t *it = &desktop_fs_items()[idx];
     if (it->kind == DESKTOP_ITEM_FDD || it->kind == DESKTOP_ITEM_HDD) {
@@ -177,7 +172,6 @@ static void open_item(int idx) {
 }
 
 // drawing
-
 static void draw_desktop_item(const desktop_item_t *it, bool dragged_ghost) {
     int ax = DESK_ORIGIN_X + it->x;
     int ay = DESK_ORIGIN_Y + it->y;
@@ -229,10 +223,8 @@ static void draw_desktop_item(const desktop_item_t *it, bool dragged_ghost) {
         break;
     }
 
-    /* A long name is cut to the icon's column with "..."; the selected
-     * icon shows it whole, on a dark band (like Windows 95). */
     char disp[DESKTOP_NAME_MAX + 4];
-    int room = ICON_SPACING_X + 4; /* as wide as 8 characters were */
+    int room = ICON_SPACING_X + 4;
     snprintf(disp, sizeof(disp), "%s", it->name);
     int lw = text_width(disp, UI_FONT_SMALL);
     bool whole = it->selected && !dragged_ghost;
@@ -260,14 +252,13 @@ static void draw_desktop_item(const desktop_item_t *it, bool dragged_ghost) {
     draw_string(lx, ly, disp, label_col, UI_FONT_SMALL);
 }
 
-/* Over windows the desktop layer is hidden: draw the dragged icon on top. */
+/* draw the dragged icon on top. */
 static void draw_drag_overlay(void *user) {
     int idx = *(int *)user;
     if (idx >= 0 && idx < desktop_fs_count())
         draw_desktop_item(&desktop_fs_items()[idx], true);
 }
 
-/* Icon under (mx, my), ignoring `skip` (the one being dragged). */
 static int desktop_hit_except(int mx, int my, int skip) {
     desktop_item_t *items = desktop_fs_items();
     int count = desktop_fs_count();
@@ -297,8 +288,6 @@ static int selected_idx(void) {
 }
 
 // menu actions: file operations go through ui/fileops
-
-/* Path of the selected file/folder/app; false (with a message) if none. */
 static bool sel_path(const char *title, char *out, int sz) {
     int sel = selected_idx();
     if (sel < 0 || !desktop_fs_item_path(sel, out, sz)) {
@@ -359,7 +348,6 @@ static void menu_paste(void) {
     fo_report(NULL, "Paste", fo_paste(DESKTOP_PATH));
 }
 
-/* dlg_confirm callback: user is the void(void) action to run on Yes */
 static void run_if_yes(void *fn, bool yes) {
     if (yes)
         ((void (*)(void))fn)();
@@ -380,7 +368,6 @@ static void menu_about_os(void) {
     else
         strcpy(fpu, "x87 FPU");
 
-    /* (os/meminfo.h: video memory and the BIOS are not counted as used) */
     meminfo_t mi;
     meminfo(&mi);
     char a[16], b[16], c[16], d[16];
@@ -395,7 +382,7 @@ static void menu_about_os(void) {
             g_vbe.mode ? " (VESA)" : "");
 
     snd2[0] = 0;
-    if (sb16_detected()) {
+    if (sb16_detected() && g_cfg.sb16_volume) {
         int v = sb_dsp_version();
         sprintf(snd, "%s, DSP %d.%02d", sb_model_name(), v >> 8, v & 0xFF);
         sprintf(snd2, "Port %Xh, IRQ %d, DMA %d", sb_port(), sb_irq(),
@@ -450,6 +437,14 @@ static void do_shutdown(void) {
     cpu_shutdown();
 }
 
+void desktop_power(bool restart) {
+    power_anim_run(restart);
+    if (restart)
+        cpu_reset();
+    else
+        cpu_shutdown();
+}
+
 static void power_confirm(const char *title, const char *q, void (*fn)(void)) {
     static char msg[256];
     char names[160];
@@ -472,6 +467,39 @@ static void do_restart(void) {
 }
 static void menu_restart(void) {
     power_confirm("Restart", "Restart ASMOS?", do_restart);
+}
+
+// users (os/users.h)
+static void do_log_off(void) {
+    cfg_save();
+    wm_save_positions();
+    os_quit_all_apps();
+    wm_close_loose();
+    users_log_off();
+    desktop_fs_reinit();
+    login_show(false);
+}
+static void menu_log_off(void) {
+    static char q[48];
+    const user_t *me = users_me();
+    snprintf(q, sizeof(q), "Log off %s?", me ? me->name : "");
+    power_confirm("Log Off", q, do_log_off);
+}
+/* the screen saver now; coming back asks for the password */
+static void menu_sleep(void) {
+    if (users_me())
+        login_show(true);
+    saver_start();
+}
+
+/* someone logged on: their desktop, wallpaper, volume */
+static void user_changed(void) {
+    desktop_fs_reinit();
+    if (sb16_detected() && g_cfg.sb16_volume) {
+        uint8_t v = (uint8_t)(g_cfg.sb16_volume << 4 | g_cfg.sb16_volume);
+        sb16_set_volume(v, v);
+    }
+    wm_invalidate_all();
 }
 
 /* the selected floppy, or else the one with a disk in */
@@ -511,24 +539,21 @@ static void menu_help(void) { help_open_app("ASMOS"); }
 // the Apps menu
 static menu *s_apps_menu;
 
-/* The Apps menu mirrors /APPS: .APP/.LNK files are entries, folders are
- * groups named by folder or GROUP.TXT. Built-ins are shortcuts; defaults
- * return at boot, and file changes rebuild the sorted menu once per second. */
 #define APPS_DIR "/APPS"
 #define MAX_EXT_APPS 64
 #define MAX_GROUPS 12
 
 typedef struct {
     char label[24];
-    char *path;           /* a .APP to load (allocated), or */
-    app_descriptor *desc; /* a built-in app (from a shortcut) */
+    char *path;
+    app_descriptor *desc;
 } ext_app_t;
 
 static ext_app_t s_ext[MAX_EXT_APPS];
 static int s_next;
 static struct {
-    char name[24];        /* shown */
-    char dir[FS_NAME_SZ]; /* folder */
+    char name[24];
+    char dir[FS_NAME_SZ];
 } s_groups[MAX_GROUPS];
 static int s_ngroups;
 static uint32_t s_apps_rev = 0xFFFFFFFF, s_apps_tick;
@@ -542,11 +567,6 @@ static void launch_ext(void *ud) {
 }
 
 // shortcuts (.LNK)
-/*
- * A .LNK contains a target on line 1 and an optional label on line 2.
- * Targets may be built-in names, .APP names, or absolute paths. Shortcuts
- * can place apps in any group; deleting one does not delete its target.
- */
 static bool read_shortcut(const char *path, ext_app_t *x) {
     char buf[256];
     fat_file_t f;
@@ -588,12 +608,12 @@ static bool read_shortcut(const char *path, ext_app_t *x) {
                      app_registry[i].menu_label);
         }
     if (!x->desc) {
-        if (strchr(l1, '/')) /* a path */
+        if (strchr(l1, '/'))
             snprintf(target, sizeof(target), "%s", l1);
         else if (!appload_find_named(l1, target, sizeof(target)))
-            return false; /* no such app in /APPS */
+            return false;
         if (!appload_peek_name(target, x->label, sizeof(x->label)))
-            return false; /* nothing there to run */
+            return false;
         if (!(x->path = strdup(target)))
             return false;
     }
@@ -622,13 +642,11 @@ static bool is_folder(const dir_entry_t *e) {
            e->name[0] != 0xE5 && !(e->attr & ATTR_HIDDEN);
 }
 
-/* a folder's entries, while they are looked at (allocated) */
 typedef struct {
     dir_entry_t ents[48];
     char names[48][FS_NAME_SZ];
 } listing_t;
 
-/* the .APPs and shortcuts of one folder, sorted by label, as items of m */
 static void add_folder_apps_in(menu *m, const char *dir, listing_t *l) {
     uint8_t drive;
     uint16_t cluster;
@@ -651,17 +669,17 @@ static void add_folder_apps_in(menu *m, const char *dir, listing_t *l) {
         snprintf(full, sizeof(full), "%s/%s", dir, names[i]);
         if (lnk) {
             if (!read_shortcut(full, x))
-                continue; /* a shortcut to nothing */
+                continue;
         } else {
             x->desc = NULL;
             if (!appload_peek_name(full, x->label, sizeof(x->label)))
-                continue; /* not a .APP we can run */
+                continue;
             if (!(x->path = strdup(full)))
                 continue;
         }
         s_next++;
     }
-    for (int i = first + 1; i < s_next; i++) /* by label */
+    for (int i = first + 1; i < s_next; i++)
         for (int j = i;
              j > first && strcasecmp(s_ext[j - 1].label, s_ext[j].label) > 0;
              j--) {
@@ -695,7 +713,6 @@ static void find_groups_in(listing_t *l) {
             continue;
         char *dn = names[i];
         strcpy(s_groups[s_ngroups].dir, dn);
-        /* the name: GROUP.TXT, else the folder's ("ACME" -> "Acme") */
         char path[FS_PATH_SZ], *nm = s_groups[s_ngroups].name;
         snprintf(path, sizeof(path), "%s/%s/GROUP.TXT", APPS_DIR, dn);
         fat_file_t f;
@@ -712,7 +729,7 @@ static void find_groups_in(listing_t *l) {
             bool upper = fs_name_is_83(dn);
             for (int c = 0; dn[c]; c++)
                 if (dn[c] >= 'a' && dn[c] <= 'z')
-                    upper = false; /* "Games" stays as it is */
+                    upper = false;
             for (k = 0; dn[k] && k < 23; k++)
                 nm[k] = upper && k
                             ? (char)(dn[k] >= 'A' && dn[k] <= 'Z' ? dn[k] + 32
@@ -741,8 +758,7 @@ static void find_groups(void) {
     kfree(l);
 }
 
-/* /APPS gone (a new disk, or deleted): make it again with a shortcut for
- * each built-in app in its group (the .APPs come with the disk image) */
+/* /APPS gone */
 static void apps_dir_defaults(void) {
     dir_entry_t de;
     if (g_setup_mode || fs_find(APPS_DIR, &de) || !fs_mkdir(APPS_DIR))
@@ -770,21 +786,21 @@ static void apps_dir_defaults(void) {
     }
 }
 
-void apps_dir_defaults_pub(void) { apps_dir_defaults(); } /* sim tests */
+void apps_dir_defaults_pub(void) { apps_dir_defaults(); }
 
 void desktop_refresh_apps_menu(void) {
     if (!s_apps_menu)
         return;
-    menubar_close_all(&g_menubar); /* no dropdown on the old submenus */
+    menubar_close_all(&g_menubar);
     menu_clear(s_apps_menu);
-    for (int i = 0; i < s_next; i++) { /* the paths of the menu's apps */
+    for (int i = 0; i < s_next; i++) {
         kfree(s_ext[i].path);
         s_ext[i].path = NULL;
     }
     s_next = 0;
     s_apps_rev = g_fs_rev;
     dir_entry_t de;
-    if (g_setup_mode || !fs_find(APPS_DIR, &de)) { /* the built-ins */
+    if (g_setup_mode || !fs_find(APPS_DIR, &de)) {
         for (int i = 0; i < app_registry_count; i++)
             if (app_registry[i].menu_label && !app_registry[i].hidden &&
                 (!app_registry[i].setup_only || g_setup_mode))
@@ -800,22 +816,21 @@ void desktop_refresh_apps_menu(void) {
         snprintf(dir, sizeof(dir), "%s/%s", APPS_DIR, s_groups[i].dir);
         add_folder_apps(sub, dir);
     }
-    add_folder_apps(s_apps_menu, APPS_DIR); /* the ones in /APPS itself */
+    add_folder_apps(s_apps_menu, APPS_DIR);
 }
 
 // CD apps in /APPS/CDROM
-/*
- * On insertion, create shortcuts for .APPs in the disc root and /APPS
+/* On insertion, create shortcuts for .APPs in the disc root and /APPS
  * folders. CDLINKS.LST tracks them for cleanup on eject or boot; preserve
  * /APPS/CDROM if it contains user files. */
 #define CD_APPS_DIR APPS_DIR "/CDROM"
 #define CD_LIST CD_APPS_DIR "/CDLINKS.LST"
 #define CD_APPS_MAX 32
-#define CD_LIST_SZ ((CD_APPS_MAX + 1) * 64) /* short names: < 64 a line */
+#define CD_LIST_SZ ((CD_APPS_MAX + 1) * 64)
 
 typedef struct {
     int made;
-    char *list; /* the paths made, a line each */
+    char *list;
     int len;
 } cd_links_ctx;
 
@@ -827,8 +842,6 @@ static void cd_made(cd_links_ctx *c, const char *path) {
         c->len = CD_LIST_SZ - 1;
 }
 
-/* the files the last disc's list names (in the folder only), the list,
- * then the folder if it is empty */
 static void cd_links_remove(void) {
     static char t[CD_LIST_SZ];
     fat_file_t f;
@@ -862,7 +875,7 @@ static void cd_link(const char *app_path, cd_links_ctx *c) {
     if (c->made >= CD_APPS_MAX ||
         !appload_peek_name(app_path, label, sizeof(label)))
         return;
-    int k = 0; /* the label, as a file name */
+    int k = 0;
     for (const char *p = label; *p && k < 24; p++)
         name[k++] = fs_new_name_char_ok(*p) ? *p : '_';
     name[k] = 0;
@@ -870,7 +883,7 @@ static void cd_link(const char *app_path, cd_links_ctx *c) {
     if (!k || !fs_validate_name(name, false, &err))
         snprintf(name, sizeof(name), "CDAPP%d", c->made + 1);
     snprintf(path, sizeof(path), "%s/%s.LNK", CD_APPS_DIR, name);
-    for (int n = 2; n < 10; n++) { /* two apps with one name */
+    for (int n = 2; n < 10; n++) {
         dir_entry_t de;
         if (!fs_find(path, &de))
             break;
@@ -878,7 +891,7 @@ static void cd_link(const char *app_path, cd_links_ctx *c) {
     }
     dir_entry_t de;
     if (fs_find(path, &de))
-        return; /* never over a file that is there */
+        return;
     int len = snprintf(text, sizeof(text), "%s\r\n%s\r\n", app_path, label);
     fat_file_t f;
     if (fs_create(path, &f)) {
@@ -892,7 +905,7 @@ static void cd_link(const char *app_path, cd_links_ctx *c) {
 typedef struct {
     const char *dir;
     cd_links_ctx *c;
-    bool sub; /* also the folders in it */
+    bool sub;
 } cd_scan_ctx;
 
 static void cd_scan(const char *dir, cd_links_ctx *c, bool sub);
@@ -919,7 +932,7 @@ static void cd_scan(const char *dir, cd_links_ctx *c, bool sub) {
 
 void desktop_cd_links(void) {
     if (g_setup_mode)
-        return; /* nothing is written to the hard disk from the floppy */
+        return;
     dir_entry_t de;
     if (fs_find(CD_APPS_DIR, &de) && (de.attr & ATTR_DIRECTORY))
         cd_links_remove();
@@ -927,16 +940,16 @@ void desktop_cd_links(void) {
         return;
     static char list[CD_LIST_SZ];
     cd_links_ctx c = {0, list, 0};
-    bool had = fs_find(CD_APPS_DIR, &de); /* yours: kept as it is */
+    bool had = fs_find(CD_APPS_DIR, &de);
     if (had && !(de.attr & ATTR_DIRECTORY))
-        return; /* a file with that name */
+        return;
     if (!had && !fs_mkdir(CD_APPS_DIR))
         return;
     cd_scan("/CD0", &c, false);
     cd_scan("/CD0/APPS", &c, true);
     fat_file_t f;
     if (c.made && !fs_find(CD_APPS_DIR "/GROUP.TXT", &de) &&
-        fs_create(CD_APPS_DIR "/GROUP.TXT", &f)) { /* its name in the menu */
+        fs_create(CD_APPS_DIR "/GROUP.TXT", &f)) {
         fs_write(&f, "CDROM\r\n", 7);
         fs_close(&f);
         cd_made(&c, CD_APPS_DIR "/GROUP.TXT");
@@ -947,10 +960,10 @@ void desktop_cd_links(void) {
         fs_set_attr(CD_LIST, ATTR_HIDDEN);
     }
     if (!c.made && !had)
-        fs_rmdir(CD_APPS_DIR); /* a disc without apps: no empty group */
+        fs_rmdir(CD_APPS_DIR);
 }
 
-/* a disc in or out: its drive icon, its apps */
+/* a cdrom disc in or out*/
 static void cd_follow(void) {
     if (!fs_cd_poll())
         return;
@@ -958,7 +971,7 @@ static void cd_follow(void) {
     desktop_fs_set_dirty();
 }
 
-/* /NET0 connected or not (from FileF, the shell): its icon */
+/* /NET0 connected or not */
 static void net_follow(void) {
     static uint8_t gen;
     if (g_mount_gen[DRIVE_NET0] == gen)
@@ -979,7 +992,6 @@ static void fdd_follow(void) {
                     "written to it. Put it back and save again.");
 }
 
-/* files changed: rebuild, once a second at most, never under an open menu */
 static void apps_menu_follow(void) {
     if (g_fs_rev == s_apps_rev || g_menubar.open_index >= 0 ||
         pit_ticks - s_apps_tick < 1000)
@@ -989,7 +1001,6 @@ static void apps_menu_follow(void) {
 }
 
 // desktop init
-
 void desktop_init(void) {
     static window_spec_t spec = {
         .x = 0,
@@ -1037,6 +1048,9 @@ void desktop_init(void) {
     menu_enable_last(action_menu, cd_present());
     menu_add_item(action_menu, "Format Disk...", menu_format_disk);
     menu_add_separator(action_menu);
+    menu_add_item(action_menu, "Log Off...", menu_log_off);
+    menu_add_item(action_menu, "Sleep", menu_sleep);
+    menu_add_separator(action_menu);
     menu_add_item(action_menu, "Restart", menu_restart);
     menu_add_item(action_menu, "Shut Down", menu_shutdown);
 
@@ -1046,6 +1060,7 @@ void desktop_init(void) {
     desktop_fs_init();
 
     clipboard_init();
+    g_users_changed = user_changed;
 }
 
 // per-frame
@@ -1057,7 +1072,7 @@ static void draw_items(int count, desktop_item_t *items) {
         if (i == s_drag_idx)
             continue;
         if (items[i].selected && sel < 0) {
-            sel = i; /* last: its whole name may cover the neighbours */
+            sel = i;
             continue;
         }
         draw_desktop_item(&items[i], false);
@@ -1069,8 +1084,7 @@ static void draw_items(int count, desktop_item_t *items) {
 }
 
 // context menus
-
-static int s_ctx_idx = -1; /* icon the menu was opened on */
+static int s_ctx_idx = -1;
 
 static void ctx_open(void) {
     if (s_ctx_idx >= 0 && s_ctx_idx < desktop_fs_count())
@@ -1148,8 +1162,6 @@ static void context_menu(int hit, int x, int y) {
     popup_show(x, y);
 }
 
-/* this frame's click is the desktop's: it went down on the desktop, not on
- * a window over it (whatever the window did with it since) */
 static bool click_is_mine(void) {
     window *w = wm_click_window();
     return !w || w->pinned_bottom;
@@ -1162,7 +1174,6 @@ static void select_only(int hit) {
         items[i].selected = (i == hit);
 }
 
-/* what desktop_draw() would show, as a checksum (lazy redraw, window.h) */
 uint32_t desktop_sig(void) {
     uint32_t h = 5381;
 #define DMIX(v) (h = h * 33u ^ (uint32_t)(v))
@@ -1192,7 +1203,6 @@ uint32_t desktop_sig(void) {
 #undef DMIX
 }
 
-/* wallpaper and icons; the frame's logic is desktop_on_frame() */
 void desktop_draw(void) {
     draw_wallpaper_pattern();
     draw_items(desktop_fs_count(), desktop_fs_items());
@@ -1209,7 +1219,7 @@ void desktop_on_frame(void) {
     desktop_item_t *items = desktop_fs_items();
     int count = desktop_fs_count();
 
-    // drag *
+    // drag
     if (s_drag_idx >= 0) {
         desktop_item_t *it = &items[s_drag_idx];
         if (mouse.left) {
@@ -1228,8 +1238,6 @@ void desktop_on_frame(void) {
             it->x = new_x;
             it->y = new_y;
         } else {
-            /* dropped on a FileF window or on a desktop folder: move the
-             * file there; anywhere else just places the icon */
             int idx = s_drag_idx;
             s_drag_idx = -1;
             wm_clear_overlay(&s_drag_idx);
@@ -1243,7 +1251,7 @@ void desktop_on_frame(void) {
                          (items[target].kind == DESKTOP_ITEM_DIR ||
                           items[target].kind == DESKTOP_ITEM_TRASH) &&
                          desktop_fs_item_path(target, dst, sizeof(dst)))
-                    into = true; /* onto the Trash: fo_move throws it out */
+                    into = true; /* onto the Trash */
             }
             if (into)
                 fo_report(NULL, "Move", fo_move(src, dst));
@@ -1252,9 +1260,6 @@ void desktop_on_frame(void) {
         }
     }
 
-    /* Start a drag once the pointer moves with the button held on a
-     * selected icon. Decided from where the button went down: on a slow
-     * machine one frame can carry the pointer well off the icon. */
     if (mouse.left && !mouse.left_clicked && s_drag_idx < 0 &&
         s_press_idx >= 0 && s_press_idx < count &&
         items[s_press_idx].selected &&
@@ -1286,7 +1291,7 @@ void desktop_on_frame(void) {
             if (hit == s_last_click_idx &&
                 (now - s_last_click_tick) <= mouse_dblclick_ms()) {
                 open_item(hit);
-                s_press_idx = -1; /* no drag out of a double-click */
+                s_press_idx = -1;
                 s_last_click_idx = -1;
                 s_last_click_tick = 0;
             } else {
@@ -1300,7 +1305,7 @@ void desktop_on_frame(void) {
         }
     }
 
-    /* right-click on the desktop (windows already took theirs) */
+    /* right-click on the desktop */
     if (mouse.right_clicked && mouse.y >= MENUBAR_H &&
         mouse.y < SCREEN_HEIGHT - TASKBAR_H && !g_menubar_click_consumed &&
         s_drag_idx < 0 && click_is_mine()) {

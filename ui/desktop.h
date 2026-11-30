@@ -10,15 +10,16 @@
 
 void draw_wallpaper_pattern(void);
 void desktop_init(void);
-/* runs a .LNK shortcut's target (see desktop.c); false if it has none */
+/* runs a .LNK shortcut's target */
 bool desktop_open_shortcut(const char *path);
 void desktop_on_frame(void); /* input and logic; draws nothing */
 void desktop_draw(void);     /* wallpaper + icons */
 uint32_t desktop_sig(void);
 
 void power_anim_run(bool is_restart);
+void desktop_power(bool restart);
 
-/* /APPS/CDROM: shortcuts to the apps on the CD in the drive (none: gone) */
+/* /APPS/CDROM: shortcuts to the apps on the CD in the drive */
 void desktop_cd_links(void);
 
 #endif

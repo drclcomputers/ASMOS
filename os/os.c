@@ -48,7 +48,7 @@ void os_install_app(app_descriptor *desc) {
     }
     for (int i = 0; i < installed_app_count; i++)
         if (installed_apps[i] == desc)
-            return; /* already installed */
+            return;
     installed_apps[installed_app_count++] = desc;
 }
 
@@ -68,7 +68,6 @@ void os_uninstall_app(app_descriptor *desc) {
 window *os_instance_window(const app_instance_t *a) {
     if (!a || !a->state || !a->desc || a->desc->opaque_state)
         return NULL;
-    /* the state may be in another app's memory: read it as the kernel */
     uint32_t cr3 = vmm_current();
     if (cr3 != g_kernel_pd_phys)
         vmm_load_kernel();
@@ -122,7 +121,7 @@ app_instance_t *os_launch_app(app_descriptor *desc) {
         app->state = desc->state_alloc
                          ? desc->state_alloc(desc, desc->state_size)
                          : kmalloc(desc->state_size);
-        if (!app->state) { /* (said so: whoever started it may not) */
+        if (!app->state) {
             char msg[120];
             snprintf(msg, sizeof(msg),
                      "There isn't enough memory to start %s. Close other "
@@ -139,12 +138,12 @@ app_instance_t *os_launch_app(app_descriptor *desc) {
     app->running = true;
     running_app_count++;
 
-    wm_set_launch_key(desc->name); /* its window: where it was last */
+    wm_set_launch_key(desc->name);
     if (desc->init)
         desc->init(app->state);
     wm_set_launch_key(NULL);
     if (app->running && !app->wants_quit)
-        help_attach(app); /* its pages, Help > View Help (os/help.h) */
+        help_attach(app);
 
     return app;
 }
@@ -152,6 +151,12 @@ app_instance_t *os_launch_app(app_descriptor *desc) {
 void os_quit_app(app_instance_t *inst) {
     if (inst && inst->running)
         inst->wants_quit = true;
+}
+
+void os_quit_all_apps(void) {
+    for (int i = 0; i < MAX_RUNNING_APPS; i++)
+        if (running_apps[i].running)
+            running_apps[i].wants_quit = true;
 }
 
 void os_quit_app_by_state(void *state) {
@@ -224,11 +229,11 @@ bool os_close_own_instance(window *win) {
     return false;
 }
 
-/* Run one on_frame for every live app (scheduler drives the frame rate). */
+/* Run one on_frame for every live app */
 int g_os_stopped_app = -1;
 
 app_instance_t *os_instance_of_window(window *w) {
-    while (w && w->modal_owner) /* a dialog belongs to its owner's app */
+    while (w && w->modal_owner)
         w = w->modal_owner;
     if (!w)
         return NULL;
@@ -262,7 +267,7 @@ static const char *fault_text(const appfault_t *f) {
 void os_guard_call(app_instance_t *culprit, void (*fn)(void *, void *), void *a,
                    void *b, const char *what) {
     if (culprit && culprit->suspended)
-        return; /* not responding: leave it alone */
+        return;
     appfault_t f;
     if (appguard_call2(fn, a, b, &f))
         return;
@@ -285,7 +290,7 @@ void os_guard_call(app_instance_t *culprit, void (*fn)(void *, void *), void *a,
         snprintf(msg, sizeof(msg), "%s stopped in %s:\n%s (EIP %08X)", name,
                  what, fault_text(&f), f.eip);
     if (culprit) {
-        culprit->suspended = true; /* don't run its destroy either */
+        culprit->suspended = true;
         os_quit_app(culprit);
     }
     dlg_post_message(f.vector == APPFAULT_KILLED ? "App Ended" : "App Crashed",
@@ -313,7 +318,7 @@ void os_reap_dead_apps(void) {
         window *own = os_instance_window(app);
         if (app->desc && app->desc->destroy && !app->suspended)
             app->desc->destroy(app->state);
-        if (own && wm_is_registered(own)) /* app didn't clean up: we do */
+        if (own && wm_is_registered(own))
             wm_unregister(own);
 
         if (app->state) {

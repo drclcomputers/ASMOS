@@ -1,0 +1,36 @@
+# Users
+
+ASMOS can have up to 8 users. Each one has their own desktop, wallpaper
+and colours, mouse settings, volume, screen saver, the clock's look
+(12 or 24 hours, the date's order), the speed settings and the apps'
+own settings. The screen, the network, the printer, sound on or off and
+how ASMOS starts are the computer's: the same for everyone.
+
+Users opens from Settings > System > Users... .
+
+- Add...: a new user, with a password (or none) and whether they are an
+  administrator. Only an administrator adds, removes and renames users.
+- Remove: the user, their desktop and their settings. The first user
+  (made when ASMOS was installed) stays, and no one removes themselves.
+- Password...: change yours (the old one first), or, as an
+  administrator, anyone's. Empty: no password.
+- Picture...: a small BMP, GIF or JPEG (64 KB at most) shown on the
+  login screen; None takes it away.
+- Administrator: can also change the screen and its colours, Start in
+  the GUI, No app memory protection, Emulate the maths chip and Large
+  display (Settings). The others see those greyed.
+
+The login screen
+
+- At start-up, unless there is one user without a password. Type the
+  user and the password, then Enter (or OK). Shut Down is there too.
+- Action > Log Off... closes every app (unsaved work is lost: it says
+  which) and shows the login screen for the next user.
+- Action > Sleep starts the screen saver. Coming back asks for your
+  password; your apps are still open.
+
+A password only keeps others away from the login screen. Everything in
+ASMOS runs with full rights and FAT disks have no owners, so anyone with
+the computer can read the files: it is not security.
+
+Started in the text shell (Start in the GUI off), there is no login.

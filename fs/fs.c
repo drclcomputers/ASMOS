@@ -25,8 +25,8 @@ vfs_mount_t g_vfs_mounts[VFS_MOUNT_COUNT] = {
 };
 
 const char *g_protected_paths[PROTECTED_PATH_COUNT] = {
-    "DESKTOP", "/DESKTOP", "HDB", "FDD0", "FDD1",
-    "TRASH",   "/TRASH",   "CD0", "NET0",
+    "DESKTOP", "/DESKTOP", "HDB",  "FDD0",  "FDD1",   "TRASH",
+    "/TRASH",  "CD0",      "NET0", "USERS", "/USERS",
 };
 
 const char *g_drive_paths[DRIVE_COUNT] = {
@@ -1173,12 +1173,40 @@ static const char *next_component(const char *p, char out[FS_NAME_SZ + 2]) {
     return p;
 }
 
+// profiles (os/users.h)
+static char s_profile[40]; /* "/USERS/BOB"; "": the real folders */
+
+void fs_set_profile(const char *dir) {
+    strlcpy(s_profile, dir ? dir : "", sizeof(s_profile));
+}
+const char *fs_profile(void) { return s_profile; }
+
+/* "/DESKTOP..." and "/PREFS..." (or "/HDA/..."): the profile's, in buf */
+static const char *profile_map(const char *path, char *buf, int sz) {
+    static const char *const ALIAS[2] = {"DESKTOP", "PREFS"};
+    if (!s_profile[0] || !path || path[0] != '/')
+        return path;
+    const char *p = path + 1;
+    if (!strncasecmp(p, "HDA", 3) && (p[3] == '/' || !p[3]))
+        p += p[3] ? 4 : 3;
+    for (int i = 0; i < 2; i++) {
+        int n = (int)strlen(ALIAS[i]);
+        if (!strncasecmp(p, ALIAS[i], (size_t)n) && (p[n] == '/' || !p[n])) {
+            snprintf(buf, (size_t)sz, "%s/%s%s", s_profile, ALIAS[i], p + n);
+            return buf;
+        }
+    }
+    return path;
+}
+
 bool fs_resolve_dir(const char *path, uint8_t *out_drive,
                     uint16_t *out_cluster) {
     uint8_t drive;
     uint16_t cluster = 0;
     if (!path || !*path)
         return false;
+    char mapped[FS_PATH_SZ + 40];
+    path = profile_map(path, mapped, sizeof(mapped));
     if (*path == '/') {
         drive = DRIVE_HDA;
         path++;
@@ -1355,6 +1383,8 @@ static bool resolve_ex(const char *path, uint8_t *out_drive,
                        char leaf[FS_NAME_SZ], bool *exists) {
     if (!path || !*path)
         return false;
+    char mapped[FS_PATH_SZ + 40];
+    path = profile_map(path, mapped, sizeof(mapped));
 
     uint8_t cur_drive = dir_context.drive_id;
     uint16_t cur_cluster = dir_context.current_cluster;

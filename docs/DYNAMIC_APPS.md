@@ -152,6 +152,16 @@ files in parts), `print(owner, &doc)` (the print dialog), and three
 sub-tables: `time` (local time, calendar maths, the desktop alarm), `sound`
 (beep, one WAV/MIDI at a time, volume), `clip` (the text clipboard).
 
+`time` grew (check its `size` first; the SDK's `time_text` / `date_text`
+do, and fall back to 24 hours and day/month/year): `format_time(&t, secs,
+out, sz)` and `format_date(&t, out, sz)` write them the way the user set
+in Settings > Clock: "14:05:09" or "2:05:09 PM", "28/11/2026", "11/28/2026"
+or "2026-11-28".
+
+With users (os/users.h), `/DESKTOP` and `/PREFS` are the logged-on user's:
+an app reading or writing there (its settings, `app_prefs_*`) gets that
+user's own, with nothing to change.
+
 ## API size 9: the screen's colours
 
 `screen_palette(rgb, max)` fills `rgb` with the screen's colours (6 bits
@@ -398,9 +408,9 @@ the first line of its `GROUP.TXT`; groups and items are sorted by name.
 The built-in apps (FileF, Settings, TEditor, ASMTerm, Monitor, Format
 Disk) are in it as shortcuts, so any group can mix them with .APPs, and a
 group is just a folder. If /APPS is deleted, it is made again at boot with
-those shortcuts (the bundled .APPs come with the disk image). Print Queue
-and Joystick have none: they open from Settings (Printers, Devices); `.LNK`
-files and `app run` still find them.
+those shortcuts (the bundled .APPs come with the disk image). Print Queue,
+Joystick, Mouse and Users have none: they open from Settings (Printers,
+Devices, System); `.LNK` files and `app run` still find them.
 
 A shortcut is a `.LNK` text file: line 1 the target, an app's name
 (`TEditor`, or `Calculator`: an .APP in /APPS by its header name) or a path

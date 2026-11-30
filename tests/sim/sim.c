@@ -602,6 +602,23 @@ void sim_frame(void) {
         mouse.right_clicked = mouse.right && !pr;
         pr = mouse.right;
     }
+    {
+        /* the login screen (ui/login.h): the whole frame, as the scheduler */
+        extern bool login_update(void);
+        extern void cursor_frame(bool);
+        if (login_update()) {
+            os_tick_apps();
+            os_reap_dead_apps();
+            cursor_frame(true);
+            gpu_blit();
+            sim_frame_no++;
+            kb.key_pressed = false;
+            kb.last_char = 0;
+            kb.last_scancode = 0;
+            mouse.dx = mouse.dy = 0;
+            return;
+        }
+    }
     wm_frame_begin();
     {
         extern bool wm_switcher_key(void);
@@ -928,6 +945,10 @@ int sim_main(int argc, char **argv) {
     if (!g_setup_mode)
         sim_install_apps();
     clipboard_init();
+    {
+        extern void users_init(void);
+        users_init(); /* (no one logged on: tests do it) */
+    }
     cfg_init_defaults();
     g_cfg.reduce_motion = 1;
     g_cfg.sound_enabled = 0;

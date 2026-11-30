@@ -43,6 +43,8 @@
 #include "lib/memory.h"
 #include "lib/time.h"
 
+#include "os/users.h"
+#include "ui/login.h"
 #include "ui/ui.h"
 
 extern uint8_t _heap_start, _low_heap_start, _kstack_bottom;
@@ -345,6 +347,12 @@ void kmain(void) {
     if (g_setup_mode) {
         extern app_descriptor setup_app;
         os_launch_app(&setup_app);
+    } else {
+        users_init();
+        if (users_needs_login())
+            login_show(false);
+        else
+            users_log_on(0);
     }
 
     scheduler_init();

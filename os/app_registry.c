@@ -16,6 +16,7 @@ extern app_descriptor setup_app;
 extern app_descriptor charmap_app;
 extern app_descriptor joyconf_app;
 extern app_descriptor mousecfg_app;
+extern app_descriptor users_app;
 extern app_descriptor help_app;
 
 const char *const APP_GROUP_NAMES[APP_GROUPS] = {"", "Accessories", "Games",
@@ -35,6 +36,7 @@ registered_app_t app_registry[] = {
     {&printq_app, "Print Queue", APP_SYSTEM, false, true},
     {&joyconf_app, "Joystick", APP_SYSTEM, false, true},
     {&mousecfg_app, "Mouse", APP_SYSTEM, false, true},
+    {&users_app, "Users", APP_SYSTEM, false, true},
     {&setup_app, "Setup", APP_SYSTEM, true, false},
 };
 

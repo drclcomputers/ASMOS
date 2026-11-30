@@ -9,11 +9,11 @@ const os_api_t *A;
 extern const app_meta_t app_meta;
 
 // entry points (mkapp: init / on_frame / destroy)
-
 void init(const os_api_t *api, void *state) {
     A = api;
-    if (api->size < sizeof(os_api_t)) { /* an older kernel */
-        api->ui->message(NULL, app_meta.name, "This app needs a newer ASMOS.");
+    if (api->size < sizeof(os_api_t)) {
+        api->ui->message(NULL, app_meta.name,
+                         "This app needs a newer version of ASMOS.");
         api->quit_self(state);
         return;
     }
@@ -146,7 +146,7 @@ void menu_add_item(menu *m, char *label, MenuAction action) {
 void menu_add_separator(menu *m) { A->ui->menu_separator(m); }
 void menu_enable_last(menu *m, bool on) { A->ui->menu_enable(m, on); }
 
-// asking to save before closing (ui/window.h)
+// asking to save before closing
 void wm_ask_save(window *w, bool (*save)(window *w)) {
     A->ui->ask_save(w, save);
 }
@@ -172,9 +172,7 @@ bool os_close_own_instance(window *win) {
     return true;
 }
 void os_quit_app_by_desc(app_descriptor *d) {
-    (void)d; /* only ever its own: the app whose code is running (not the
-                window in front: in init that is a dialog, or another
-                app's) */
+    (void)d;
     A->quit_self(NULL);
 }
 
@@ -204,7 +202,7 @@ void draw_pixels(int x, int y, int w, int h, const uint8_t *src, int stride) {
 int text_width(const char *s, int size) { return A->text_width(s, size); }
 int font_height(int size) { return A->font_height(size); }
 
-// settings: /PREFS/<app name>.INI (the API picks the file)
+// settings: /PREFS/<app name>.INI
 bool app_prefs_get(const char *app, const char *key, char *out, int sz) {
     (void)app;
     return A->prefs_get(key, out, sz);
@@ -240,6 +238,24 @@ int time_weekday(int y, int m, int d) { return A->time->weekday(y, m, d); }
 int time_iso_week(int y, int m, int d) { return A->time->iso_week(y, m, d); }
 const char *time_month_name(int m) { return A->time->month_name(m); }
 const char *time_weekday_name(int wd) { return A->time->weekday_name(wd); }
+void time_text(const time_full_t *t, bool secs, char *out, int sz) {
+    if (A->time->size > __builtin_offsetof(app_time_api_t, format_time)) {
+        A->time->format_time(t, secs, out, sz);
+        return;
+    }
+    if (secs)
+        snprintf(out, (size_t)sz, "%02d:%02d:%02d", t->hours, t->minutes,
+                 t->seconds);
+    else
+        snprintf(out, (size_t)sz, "%02d:%02d", t->hours, t->minutes);
+}
+void date_text(const time_full_t *t, char *out, int sz) {
+    if (A->time->size > __builtin_offsetof(app_time_api_t, format_date)) {
+        A->time->format_date(t, out, sz);
+        return;
+    }
+    snprintf(out, (size_t)sz, "%02d/%02d/%04d", t->day, t->month, (int)t->year);
+}
 
 // sound
 void speaker_beep_async(uint32_t hz, uint32_t ms) { A->sound->beep(hz, ms); }
@@ -247,7 +263,7 @@ bool sb16_detected(void) { return A->sound->has_sb(); }
 bool opl2_detected(void) { return A->sound->has_fm(); }
 void sb16_set_volume(uint8_t l, uint8_t r) {
     (void)r;
-    A->sound->set_volume(l); /* one volume for everything */
+    A->sound->set_volume(l);
 }
 void opl2_set_master_volume(uint8_t v) { (void)v; }
 void mixer_write(uint8_t reg, uint8_t v) {
@@ -270,7 +286,7 @@ const char *audio_info(void) { return A->sound->info(); }
 const char *audio_file(void) { return A->sound->file(); }
 int audio_level(void) { return A->sound->level(); }
 const char *const *audio_extensions(void) { return A->sound->extensions(); }
-void audio_update(void) {} /* the OS does it every frame */
+void audio_update(void) {}
 
 // clipboard
 void clipboard_set_text(const char *t, int len) { A->clip->set_text(t, len); }
@@ -293,7 +309,7 @@ const char *clipboard_history_get_text(int i) {
     return A->clip->history_text(i);
 }
 
-// the network (API size 14): network/net.h, network/dns.h
+// the network
 bool net_ready(void) { return A->net->ready(); }
 int dns_start(const char *host) { return A->net->resolve_start(host); }
 int dns_poll(int h, uint8_t ip[4]) { return A->net->resolve_poll(h, ip); }
@@ -315,13 +331,13 @@ uint16_t tcp_pending(int sock) { return A->net->tcp_pending(sock); }
 void tcp_release(int sock) { A->net->tcp_close(sock); }
 void tcp_abort(int sock) { A->net->tcp_abort(sock); }
 
-// glyphs and the code page (API size 14)
+// glyphs and the code page
 int font_glyph(int size, unsigned char c, uint8_t rows[8], int *w) {
     return A->font_glyph(size, c, rows, w);
 }
 const uint16_t *app_codepage(void) { return A->codepage(); }
 
-// pictures from memory (API size 15): lib/image.h
+// pictures from memory
 int image_kind(const uint8_t *b, uint32_t n) { return A->image->kind(b, n); }
 const char *image_info(const uint8_t *b, uint32_t n, int *w, int *h) {
     return A->image->info(b, n, w, h);

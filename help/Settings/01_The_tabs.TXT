@@ -6,7 +6,9 @@
   screen saver, the speed options, and Characters (the code page for
   accents and symbols).
 - Sound: sound on or off, the start-up chime, the Sound Blaster's volume.
-- Clock: the date, the time and the time zone.
+- Clock: the date, the time and the time zone; Show: 24 or 12 hours
+  (2:05 PM) and how dates are written (28/11/2026, 11/28/2026,
+  2026-11-28), in the menu bar and the apps.
 - Network: the address from DHCP (it shows what it got, and Renew asks
   again), or untick it and type the IP address, gateway, netmask and DNS
   server in. They apply at once.
@@ -14,7 +16,10 @@
 - Devices: what is plugged in: keyboard, mouse, joystick, ports, sound
   and network cards. Double-click one to set it up (the joystick opens
   its own window). Refresh looks for a joystick again.
-- System: start in the desktop or the text shell, FileF's windows, and
-  a few options for troubleshooting.
+- System: start in the desktop or the text shell, FileF's windows, a
+  few options for troubleshooting, and Users... (who logs on).
 
-Save keeps the settings in ASMOS.CFG. Some need a restart: Save says so.
+Save keeps the settings in ASMOS.CFG (and each user's own in their
+USER.CFG: see Users). Some need a restart: Save says so. The screen, Start
+in the GUI, No app memory protection, Emulate the maths chip and Large
+display are greyed unless you are an administrator.

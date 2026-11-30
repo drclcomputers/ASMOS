@@ -17,6 +17,7 @@
 #include "network/net.h"
 #include "os/api.h"
 #include "os/print.h"
+#include "os/users.h"
 #include "ui/saver.h"
 #include "ui/uifont.h"
 
@@ -42,7 +43,7 @@ typedef struct {
 
     uint8_t pat[64];
     uint8_t pen, back;
-    int pat_lx, pat_ly; /* last cell painted while dragging */
+    int pat_lx, pat_ly;
     uint32_t p_rev, p_tick;
     bool dirty;
 
@@ -60,7 +61,7 @@ static void boot_settings(uint8_t *out) {
     *o++ = g_cfg.fpu_emulate;
     *o++ = g_cfg.networking_enabled;
     *o++ = g_cfg.start_in_gui;
-    for (int i = 0; i < 16; i++) /* (the addresses apply at once now) */
+    for (int i = 0; i < 16; i++)
         *o++ = 0;
     *o++ = 0;
     *o++ = 0;
@@ -68,6 +69,7 @@ static void boot_settings(uint8_t *out) {
 }
 
 app_descriptor settings_app;
+extern app_descriptor users_app;
 
 static const char *COLORS[16] = {
     "Black",     "Blue",          "Green",       "Cyan",
@@ -85,7 +87,6 @@ static void set_dirty(settings_state_t *s, bool d) {
 }
 
 // wallpaper preview
-
 static void paint_preview(control *c, int x, int y, int w, int h) {
     (void)c;
     uint8_t a = g_cfg.wallpaper_main_color, b = g_cfg.wallpaper_secondary_color;
@@ -110,7 +111,7 @@ static void paint_preview(control *c, int x, int y, int w, int h) {
             for (int xx = 2; xx < w; xx += 4)
                 draw_dot(x + xx, y + yy, b);
         break;
-    case WALLPAPER_CUSTOM: { /* as it is on the desktop */
+    case WALLPAPER_CUSTOM: {
         static uint8_t row[640];
         for (int yy = 0; yy < h; yy++) {
             for (int xx = 0; xx < w && xx < 640; xx++)
@@ -125,7 +126,6 @@ static void paint_preview(control *c, int x, int y, int w, int h) {
 }
 
 // handlers
-
 static void on_wall(control *c, int ev) {
     settings_state_t *s = c->user;
     if (ev != EV_CHANGE)
@@ -165,8 +165,22 @@ static void on_tz(control *c, int ev) {
         return;
     g_cfg.timezone_offset = (uint8_t)(int8_t)(ctl_value(c) - 12);
     set_dirty(s, true);
-    if (s->c_now) /* the local time moved */
+    if (s->c_now)
         clock_fill(s, !s->clock_edited);
+}
+
+/* Clock: 12 or 24 hours */
+static void on_fmt(control *c, int ev) {
+    int i = ctl_value(c);
+    if (ev != EV_CHANGE || i < 0)
+        return;
+    if (c->id == 0)
+        g_cfg.clock_12h = (uint8_t)(i == 1);
+    else if (i < DATE_ORDERS)
+        g_cfg.date_order = (uint8_t)i;
+    clock_fill(c->user, false);
+    wm_invalidate_all();
+    set_dirty(c->user, true);
 }
 
 static void on_ffmode(control *c, int ev) {
@@ -176,8 +190,7 @@ static void on_ffmode(control *c, int ev) {
     set_dirty(c->user, true);
 }
 
-// Display: the screen's size and colours, as this machine allows them
-
+// Display: the screen's size and colours, as the machine allows them
 static int s_size_of[VIDEO_SIZES];
 static int s_cols_of[2];
 
@@ -228,7 +241,6 @@ static void on_edit(control *c, int ev) {
 }
 
 // Network tab: DHCP, or the addresses typed in
-
 static void net_fields(settings_state_t *s) {
     bool dhcp = ctl_value(s->dhcp);
     dhcp_info_t d;
@@ -239,7 +251,7 @@ static void net_fields(settings_state_t *s) {
     for (int i = 0; i < 4; i++) {
         ctl_enable(s->ip[i], !dhcp);
         if (!dhcp && s->net_shown)
-            continue; /* (as typed) */
+            continue;
         const uint8_t *a = dhcp ? got[i] : src[i];
         char t[20];
         snprintf(t, sizeof(t), "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
@@ -275,7 +287,7 @@ static void on_dhcp(control *c, int ev) {
     if (ev != EV_CHANGE)
         return;
     set_dirty(s, true);
-    s->net_shown = 0; /* fill the fields again */
+    s->net_shown = 0;
     net_fields(s);
     s->net_shown = 1;
 }
@@ -288,7 +300,7 @@ static void on_renew(control *c, int ev) {
     s->net_shown = 0;
 }
 
-/* Save: the addresses apply at once (DHCP starts or stops) */
+/* Save: the addresses apply at once */
 static void net_apply(void) {
     if (!g_cfg.networking_enabled || !ne2000_detected())
         return;
@@ -352,18 +364,30 @@ static void on_save(control *c, int ev) {
 }
 
 // building the pages
-
 static control *on_page(settings_state_t *s, control *c, int page) {
     ctl_on_page(c, s->tabs, page);
     return c;
 }
 
-static control *flag(settings_state_t *s, int page, int x, int y,
-                     const char *text, uint8_t *field) {
+static control *flag_w(settings_state_t *s, int page, int x, int y, int w,
+                       const char *text, uint8_t *field) {
     control *c = on_page(
-        s, ctl_check(s->win, x, y, 200, text, *field != 0, on_flag), page);
+        s, ctl_check(s->win, x, y, w, text, *field != 0, on_flag), page);
     c->id = (int)(uintptr_t)field;
     return c;
+}
+
+static control *flag(settings_state_t *s, int page, int x, int y,
+                     const char *text, uint8_t *field) {
+    return flag_w(s, page, x, y, 200, text, field);
+}
+
+static const char *const LOCKED_TIP = "Only an administrator can change this";
+static void admin_only(control *c) {
+    if (users_is_admin() || !c)
+        return;
+    ctl_enable(c, false);
+    ctl_set_tooltip(c, LOCKED_TIP);
 }
 
 /* Speed tab: shown as "on" when the stored "off" flag is 0 */
@@ -389,7 +413,6 @@ static void on_perf(control *c, int ev) {
     set_dirty(c->user, true);
 }
 
-/* the characters 128-255: at once, everywhere */
 static void on_codepage(control *c, int ev) {
     int i = ctl_value(c);
     if (ev != EV_CHANGE || i < 0 || i >= CP_COUNT)
@@ -425,7 +448,7 @@ static const int SAVER_DELAY[] = {0, 1, 2, 3, 5, 10, 15, 30};
 #define SAVER_DELAYS ((int)(sizeof(SAVER_DELAY) / sizeof(SAVER_DELAY[0])))
 
 static void paint_saver(control *c, int x, int y, int w, int h) {
-    if (g_cfg.reduce_motion) { /* Speed > Window animations off: still */
+    if (g_cfg.reduce_motion) {
         static const char *const L[2] = {"Preview is turned off",
                                          "to improve performance."};
         fill_rect(x, y, w, h, BLACK);
@@ -434,10 +457,10 @@ static void paint_saver(control *c, int x, int y, int w, int h) {
         for (int i = 0; i < 2; i++)
             draw_string(x + (w - text_width(L[i], f)) / 2, ty + i * lh, L[i],
                         LIGHT_GRAY, f);
-        return; /* drawn once: no animation frames */
+        return;
     }
     saver_paint(x, y, w, h, g_cfg.saver_effect);
-    wm_invalidate(c->win); /* animated: draw again next frame */
+    wm_invalidate(c->win);
 }
 
 static void on_saver_fx(control *c, int ev) {
@@ -461,8 +484,7 @@ static void on_saver_test(control *c, int ev) {
         saver_start();
 }
 
-// Screen Saver and Speed: small windows over Settings
-
+// Screen Saver and Speed
 static void close_sub(settings_state_t *s) {
     if (!s->sub)
         return;
@@ -497,7 +519,7 @@ static window *open_sub(settings_state_t *s, const char *title, int w, int h) {
         return NULL;
     sw->on_close = on_sub_close;
     sw->lazy_custom = true;
-    sw->modal_owner = s->win; /* Settings waits until this one closes */
+    sw->modal_owner = s->win;
     s->win->modal_child = sw;
     s->sub = sw;
     return sw;
@@ -535,7 +557,6 @@ static void open_saver(settings_state_t *s) {
     ctl_focus(ok);
 }
 
-/* each flag is stored as "off", so 0 = all on */
 static void open_speed(settings_state_t *s) {
     window *w = open_sub(s, "Speed", 260, 158);
     if (!w)
@@ -567,12 +588,11 @@ static void open_speed(settings_state_t *s) {
 }
 
 // desktop pattern editor
-
-#define PAT_CELL 11 /* a pixel of the pattern, in the grid */
+#define PAT_CELL 11
 
 static void paint_pat_grid(control *c, int x, int y, int w, int h) {
     settings_state_t *s = c->user;
-    fill_rect(x, y, w, h, DARK_GRAY); /* the lines between cells */
+    fill_rect(x, y, w, h, DARK_GRAY);
     for (int cy = 0; cy < 8; cy++)
         for (int cx = 0; cx < 8; cx++)
             fill_rect(x + 1 + cx * PAT_CELL, y + 1 + cy * PAT_CELL,
@@ -591,7 +611,6 @@ static void paint_pat_preview(control *c, int x, int y, int w, int h) {
 
 static void paint_pat_palette(control *c, int x, int y, int w, int h) {
     settings_state_t *s = c->user;
-    /* the two colours: left button's over right button's (as ASMDraw) */
     fill_rect(x + 6, y + 3, 10, h - 6, s->back);
     draw_rect(x + 6, y + 3, 10, h - 6, BLACK);
     fill_rect(x + 1, y + 1, 10, h - 6, s->pen);
@@ -682,7 +701,7 @@ static void on_pat_btn(control *c, int ev) {
     case 3:
     case 4:
     case 5:
-    case 6: { /* move the whole pattern a pixel (it wraps round) */
+    case 6: { /* move the whole pattern a pixel */
         uint8_t t[64];
         int a = c->id - 3;
         int dx = a == 0 ? 1 : a == 1 ? 7 : 0;
@@ -715,7 +734,6 @@ static void open_pattern(settings_state_t *s) {
     for (int y = 0; y < 8; y++)
         for (int x = 0; x < 8; x++)
             s->pat[y * 8 + x] = cfg_wall_px(x, y);
-    /* start with the pattern's two most used colours */
     int cnt[16] = {0};
     for (int i = 0; i < 64; i++)
         cnt[s->pat[i] & 15]++;
@@ -773,12 +791,13 @@ static void on_open_sub(control *c, int ev) {
         open_saver(c->user);
     else if (c->id == 1)
         open_speed(c->user);
+    else if (c->id == 3)
+        os_launch_app(&users_app);
     else
         open_pattern(c->user);
 }
 
 // Printers tab
-
 static void prn_status(settings_state_t *s) {
     char b[80];
     int n = print_job_count();
@@ -856,8 +875,7 @@ static void on_prn_test(control *c, int ev) {
     prn_status(s);
 }
 
-// Devices tab: what is plugged in. A double-click sets one up.
-
+// Devices tab
 extern app_descriptor joyconf_app, mousecfg_app;
 enum { DEV_NONE, DEV_JOY, DEV_SOUND, DEV_NET, DEV_PRINT, DEV_MOUSE };
 
@@ -932,7 +950,7 @@ static void on_dev_refresh(control *c, int ev) {
     settings_state_t *s = c->user;
     if (ev != EV_CLICK)
         return;
-    joy_detect(); /* the game port has no plug-in signal */
+    joy_detect();
     dev_fill(s);
 }
 
@@ -964,14 +982,15 @@ static void clock_weekday(settings_state_t *s) {
     ctl_set_text(s->c_wd, b);
 }
 
-/* the live line; with `fields`, the edit fields too */
 static void clock_fill(settings_state_t *s, bool fields) {
     time_full_t t = time_rtc_local();
     char b[64];
-    snprintf(b, sizeof(b), "Clock: %s %d %s %u, %02u:%02u:%02u",
-             time_weekday_name(time_weekday((int)t.year, t.month, t.day)),
-             t.day, time_month_name(t.month), t.year, t.hours, t.minutes,
-             t.seconds);
+    char tt[16], dd[16];
+    cfg_time_text(&t, true, tt, sizeof(tt));
+    cfg_date_text(&t, dd, sizeof(dd));
+    snprintf(b, sizeof(b), "Now: %s %s, %s",
+             time_weekday_name(time_weekday((int)t.year, t.month, t.day)), dd,
+             tt);
     ctl_set_text(s->c_now, b);
     s->clock_shown = (uint32_t)t.hours * 3600 + t.minutes * 60 + t.seconds;
     if (!fields)
@@ -994,7 +1013,7 @@ static void on_clock_edit(control *c, int ev) {
     settings_state_t *s = c->user;
     if (ev != EV_CHANGE || !s->c_wd)
         return;
-    s->clock_edited = true; /* stop following the clock */
+    s->clock_edited = true;
     clock_weekday(s);
 }
 
@@ -1036,20 +1055,19 @@ static void on_clock_set(control *c, int ev) {
     ctl_set_colors(s->status, DARK_GRAY, 0xFF);
 }
 
-/* once a second: the live line, and the fields unless being edited */
 static void settings_frame(void *state) {
     settings_state_t *s = state;
     if (!s->win || !s->c_now)
         return;
     if (ctl_value(s->tabs) == P_PRINT && s->p_status &&
         (print_queue_rev() != s->p_rev || pit_ticks - s->p_tick > 1000)) {
-        s->p_tick = pit_ticks; /* the printer's own state: once a second */
+        s->p_tick = pit_ticks;
         prn_status(s);
     }
     if (ctl_value(s->tabs) == P_NET && s->net_state &&
         (pit_ticks - s->p_tick > 1000 ||
          s->net_shown != (int)dhcp_state() + 1)) {
-        s->p_tick = pit_ticks; /* once a second, or when DHCP moves on */
+        s->p_tick = pit_ticks;
         if (ctl_value(s->dhcp)) {
             s->net_shown = 0;
             net_fields(s);
@@ -1072,7 +1090,7 @@ static void build(settings_state_t *s) {
         ctl_tabs(w, 4, 3, 264,
                  "Display|Sound|Clock|Network|Printers|Devices|System", NULL);
 
-    /* Display: screen mode (kept on the boot disk), wallpaper */
+    /* Display wallpaper */
     on_page(s, ctl_label(w, 10, 24, 60, 12, "Screen:", 0), P_WALL);
     s->screen = on_page(s, ctl_combo(w, 76, 24, 84, on_screen), P_WALL);
     s->colors = on_page(s, ctl_combo(w, 164, 24, 88, on_screen), P_WALL);
@@ -1105,6 +1123,8 @@ static void build(settings_state_t *s) {
     else
         snprintf(tip, sizeof(tip), "Takes effect when you restart");
     ctl_set_tooltip(s->screen, tip);
+    admin_only(s->screen);
+    admin_only(s->colors);
     control *sb = on_page(
         s, ctl_button(w, 178, 40, 74, 13, "Screen Saver...", 0, on_open_sub),
         P_WALL);
@@ -1171,8 +1191,9 @@ static void build(settings_state_t *s) {
     ctl_set_text(s->vol_lbl, b);
 
     /* System */
-    flag(s, P_SYSTEM, 10, 24, "Start in the GUI (else the text shell)",
-         &g_cfg.start_in_gui);
+    admin_only(flag(s, P_SYSTEM, 10, 24,
+                    "Start in the GUI (else the text shell)",
+                    &g_cfg.start_in_gui));
     on_page(s, ctl_group(w, 6, 46, 244, 40, "File manager"), P_SYSTEM);
     control *r1 = on_page(s,
                           ctl_radio(w, 14, 58, 220, "One window per folder", 1,
@@ -1184,19 +1205,29 @@ static void build(settings_state_t *s) {
                           P_SYSTEM);
     r1->id = 0;
     r2->id = 1;
-    control *np = flag(s, P_SYSTEM, 10, 96,
-                       "No app memory protection (restart)", &g_cfg.no_paging);
-    control *fe = flag(s, P_SYSTEM, 10, 108, "Emulate the maths chip (restart)",
-                       &g_cfg.fpu_emulate);
+    control *np =
+        flag_w(s, P_SYSTEM, 10, 96, 174, "No app memory protection (restart)",
+               &g_cfg.no_paging);
+    control *fe =
+        flag_w(s, P_SYSTEM, 10, 108, 174, "Emulate the maths chip (restart)",
+               &g_cfg.fpu_emulate);
     ctl_set_tooltip(fe, "Test the FPU emulator on a machine that has an FPU");
-    control *zm = flag(s, P_SYSTEM, 10, 120, "Large display: 2x (restart)",
-                       &g_cfg.ui_zoom2);
+    control *zm = flag_w(s, P_SYSTEM, 10, 120, 174,
+                         "Large display: 2x (restart)", &g_cfg.ui_zoom2);
     bool big = video_mode_size(g_video_mode) != 0;
     ctl_enable(zm, big);
     ctl_set_tooltip(zm, big ? "Everything twice the size: 800x600 looks "
                               "like 400x300"
                             : "Only at 640x400 and up");
     ctl_set_tooltip(np, "Paging keeps apps out of each other's memory");
+    admin_only(np);
+    admin_only(fe);
+    admin_only(zm);
+    control *ub =
+        on_page(s, ctl_button(w, 188, 108, 74, 13, "Users...", 0, on_open_sub),
+                P_SYSTEM);
+    ub->id = 3;
+    ctl_set_tooltip(ub, "Who can log on: passwords, pictures");
 
     /* Network: DHCP, or the addresses typed in */
     flag(s, P_NET, 10, 24, "Networking enabled (restart)",
@@ -1265,7 +1296,21 @@ static void build(settings_state_t *s) {
         list_add(tz, t);
     }
     list_set_sel(tz, (int)(int8_t)g_cfg.timezone_offset + 12);
-    s->c_now = on_page(s, ctl_label(w, 10, 112, 240, 9, "", 0), P_CLOCK);
+    on_page(s, ctl_label(w, 10, 108, 60, 12, "Show:", 0), P_CLOCK);
+    control *hf = on_page(s, ctl_combo(w, 76, 108, 80, on_fmt), P_CLOCK);
+    hf->id = 0;
+    list_add(hf, "24 hours");
+    list_add(hf, "12 hours");
+    list_set_sel(hf, g_cfg.clock_12h ? 1 : 0);
+    ctl_set_tooltip(hf, "12 hours: 2:05 PM. The menu bar clock and the apps");
+    control *df = on_page(s, ctl_combo(w, 160, 108, 92, on_fmt), P_CLOCK);
+    df->id = 1;
+    list_add(df, "28/11/2026");
+    list_add(df, "11/28/2026");
+    list_add(df, "2026-11-28");
+    list_set_sel(df, g_cfg.date_order % DATE_ORDERS);
+    ctl_set_tooltip(df, "How dates are written: day, month, year");
+    s->c_now = on_page(s, ctl_label(w, 10, 125, 250, 9, "", 0), P_CLOCK);
     clock_fill(s, true);
 
     /* Printers */
@@ -1343,8 +1388,7 @@ static void settings_init(void *state) {
     s->win = app_window(s, "Settings", 30, 20, 275, 172, DARK_GRAY, 0);
     if (!s->win)
         return;
-    s->win->lazy_custom =
-        true; /* previews: handlers; the saver one asks itself */
+    s->win->lazy_custom = true;
     build(s);
     menu *f = window_add_menu(s->win, "File");
     menu_add_item(f, "Close", on_close);

@@ -38,8 +38,6 @@ typedef struct __attribute__((packed)) {
 #define ATTR_DIRECTORY 0x10
 #define ATTR_ARCHIVE 0x20
 
-/* Long file names (VFAT): names up to FS_NAME_MAX characters, paths up to
- * FS_PATH_MAX. Buffers: char name[FS_NAME_SZ], path[FS_PATH_SZ]. */
 #define FS_NAME_MAX 63
 #define FS_NAME_SZ (FS_NAME_MAX + 1)
 #define FS_PATH_MAX 511
@@ -78,8 +76,8 @@ typedef struct __attribute__((packed)) {
 #define DRIVE_HDB 1
 #define DRIVE_FDD0 2
 #define DRIVE_FDD1 3
-#define DRIVE_CD0 4  /* the CD-ROM: ISO 9660, read only (fs/iso9660.h) */
-#define DRIVE_NET0 5 /* a folder on an FTP server (fs/netfs.h) */
+#define DRIVE_CD0 4  /* the CD-ROM: ISO 9660, read only */
+#define DRIVE_NET0 5 /* a folder on an FTP server */
 #define DRIVE_COUNT 6
 
 typedef enum {
@@ -89,8 +87,7 @@ typedef enum {
 
 typedef struct {
     bpb_t bpb;
-    uint32_t base_lba; /* where the volume starts on the disk: a partition's
-                        * first sector (0: a floppy, or a disk without one) */
+    uint32_t base_lba; /* where the volume starts on the disk */
     uint32_t fat_lba;
     uint32_t root_lba;
     uint32_t data_lba;
@@ -129,7 +126,7 @@ extern const char *g_drive_paths[DRIVE_COUNT];
 #define VFS_MOUNT_COUNT 5
 extern vfs_mount_t g_vfs_mounts[VFS_MOUNT_COUNT];
 
-#define PROTECTED_PATH_COUNT 9
+#define PROTECTED_PATH_COUNT 11
 extern const char *g_protected_paths[PROTECTED_PATH_COUNT];
 
 extern fat_vol_t g_drives[DRIVE_COUNT];
@@ -140,8 +137,6 @@ bool path_is_protected(const char *name_or_path);
 bool fs_mount(void);
 void fs_unmount(uint8_t drive_id);
 bool fs_mount_drive(uint8_t drive_id);
-/* goes up whenever a file or folder is made, deleted or renamed, or a disk
- * is mounted: for views that list folders (the Apps menu) */
 extern uint32_t g_fs_rev;
 /* one count per drive, up on every mount and unmount: a window showing a
  * drive sees it was taken out, or put back with another disk */
@@ -156,6 +151,10 @@ bool fs_cd_poll(void);
 /* a floppy taken out: unmounted (twice a second; silent). true if one
  * went; *lost: a drive whose last writes never got to it, or DRIVE_COUNT */
 bool fs_fdd_poll(uint8_t *lost);
+/* Profiles: "/DESKTOP" and "/PREFS" (also "/HDA/DESKTOP"...)
+ * are that folder's DESKTOP and PREFS ("/USERS/BOB"); "": the real ones */
+void fs_set_profile(const char *dir);
+const char *fs_profile(void);
 bool fs_resolve_dir(const char *path, uint8_t *out_drive,
                     uint16_t *out_cluster);
 bool fs_get_usage(uint32_t *total_bytes, uint32_t *used_bytes);
@@ -166,18 +165,16 @@ void fs_usage_invalidate(uint8_t drive_id);
 
 bool fs_read_sector(uint8_t drive_id, uint32_t lba, void *buf);
 bool fs_write_sector(uint8_t drive_id, uint32_t lba, const void *buf);
-/* count sectors (1..128) in a row: one disk command on a hard disk */
+
 bool fs_read_sectors(uint8_t drive_id, uint32_t lba, int count, void *buf);
 bool fs_write_sectors(uint8_t drive_id, uint32_t lba, int count,
                       const void *buf);
 
 void fs_make_83(const char *filename, char *out83);
 bool fs_name_char_ok(char c);
-/* a character a new name may have (letters, digits, . - _ # $ % & + = @ !
- * ~ ( ) [ ] { }); fs_validate_name checks a whole name with it */
+
 bool fs_new_name_char_ok(char c);
-/* Validate a user-typed name (long names allowed); on failure *err gets a
- * short message. */
+
 bool fs_validate_name(const char *name, bool is_dir, const char **err);
 bool fs_resolve(const char *path, uint8_t *out_drive,
                 uint16_t *out_parent_cluster, char out_name83[12]);
@@ -190,25 +187,23 @@ bool fs_find_in_dir(uint8_t drive_id, uint16_t dir_cluster, const char *name83,
 bool fs_find(const char *path, dir_entry_t *out);
 bool fs_list_dir(uint8_t drive_id, uint16_t dir_cluster, dir_entry_t *buf,
                  int max, int *count);
-/* the same, with each one's name to show (its long name, if it has one);
- * buf or names may be NULL */
+
 bool fs_list_dir_names(uint8_t drive_id, uint16_t dir_cluster, dir_entry_t *buf,
                        char (*names)[FS_NAME_SZ], int max, int *count);
-/* each file and folder (not . and ..) with the name to show; cb returns
- * false to stop. No arrays: any number of entries. */
+
 typedef bool (*fs_walk_cb)(const dir_entry_t *e, const char *name, void *user);
 bool fs_walk_dir(uint8_t drive_id, uint16_t dir_cluster, fs_walk_cb cb,
                  void *user);
-/* find by long or 8.3 name, any case (fs_find_in_dir: exact 8.3 only) */
+
 bool fs_find_name(uint8_t drive_id, uint16_t dir_cluster, const char *name,
                   dir_entry_t *out);
-/* the name to show for the last part of path (its long name if any) */
+
 bool fs_name_of(const char *path, char out[FS_NAME_SZ]);
-/* an entry's 8.3 name as text, "README.TXT" */
+
 void fs_entry_name(const dir_entry_t *e, char out[13]);
-/* fits 8.3 as typed (any case) */
+
 bool fs_name_is_83(const char *name);
-/* may be in a long name: not a control character or \ / : * ? " < > | */
+
 bool fs_long_char_ok(char c);
 bool fs_is_dir_empty(uint8_t drive_id, uint16_t cluster);
 void fs_wipe_cluster(uint8_t drive_id, uint16_t cluster);
@@ -232,28 +227,20 @@ bool fs_copy_dir(const char *src, const char *dst);
 bool fs_move_dir(const char *src, const char *dst);
 
 bool fs_set_hidden(const char *path, bool hidden);
-/* the entry's attribute byte (ATTR_*; the folder bit is kept as it was) */
+
 bool fs_set_attr(const char *path, uint8_t attr);
 
-// disks and partitions (fs/fs.c, fs/install.c)
-/*
- * A disk uses either an MBR FAT partition or a volume starting at sector 0
- * ("superfloppy"). fs_read_sector()/fs_write_sector() add base_lba, so
- * volume sector 0 always means its boot sector.
- */
+// disks and partitions
 #define PART_TYPE_FAT12 0x01
-#define PART_TYPE_FAT16_SMALL 0x04 /* under 32 MB */
+#define PART_TYPE_FAT16_SMALL 0x04
 #define PART_TYPE_FAT16 0x06
 #define PART_TYPE_FAT16_LBA 0x0E
-bool fs_bpb_valid(const uint8_t *sector); /* a FAT12/16 boot sector */
+bool fs_bpb_valid(const uint8_t *sector);
 bool fs_part_is_fat(uint8_t type);
-/* the FAT partition to use in an MBR (sector 0): the one starting at
- * prefer_lba if there is one (the one booted from), else the active one,
- * else the first. false: no FAT partition (or no partition table). */
+/* the FAT partition to use in an MBR (sector 0) */
 bool fs_pick_partition(const uint8_t *mbr, uint32_t prefer_lba, uint32_t *lba,
                        uint32_t *sectors);
-/* kmain: the volume the loader started (bootdefs.inc 0x060C), so that
- * one is HDA's when a disk has several */
+
 void fs_set_boot_volume(uint32_t lba);
 bool fs_is_hidden(const char *path);
 

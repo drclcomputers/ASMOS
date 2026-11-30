@@ -71,7 +71,7 @@ void desktop_fs_init(void) {
     if (s_inited)
         return;
     s_inited = true;
-    if (g_setup_mode) /* nothing on the hard disk until Setup is done */
+    if (g_setup_mode)
         return;
 
     dir_entry_t de;
@@ -83,7 +83,7 @@ void desktop_fs_init(void) {
         dir_context.drive_id = DRIVE_HDA;
         dir_context.current_cluster = 0;
 
-        fs_mkdir("DESKTOP");
+        fs_mkdir(DESKTOP_PATH);
 
         dir_context.drive_id = saved_drive;
         dir_context.current_cluster = saved_cluster;
@@ -101,14 +101,18 @@ void desktop_fs_init(void) {
     desktop_fs_reload();
 }
 
+void desktop_fs_reinit(void) {
+    s_inited = false;
+    desktop_fs_init();
+}
+
 void desktop_fs_reload(void) {
     s_dirty = false;
     s_count = 0;
     memset(s_items, 0, sizeof(s_items));
-    if (g_setup_mode) /* an empty desktop behind Setup */
+    if (g_setup_mode)
         return;
 
-    /* the folder's entries: room for them only while they are read */
     dir_entry_t *raw = kmalloc(DESKTOP_MAX_ITEMS * sizeof(dir_entry_t));
     char (*names)[FS_NAME_SZ] = kmalloc(DESKTOP_MAX_ITEMS * FS_NAME_SZ);
     int raw_count = 0;
@@ -148,9 +152,7 @@ void desktop_fs_reload(void) {
     kfree(names);
 
     for (uint8_t d = DRIVE_FDD0; d <= DRIVE_NET0 && s_count < DESKTOP_MAX_ITEMS;
-         d++) { /* the floppies, the CD, a server: only with a disk in (an
-                   empty floppy drive is in FileF's Drives, to read a disk)
-                   or connected */
+         d++) {
         if (!fs_drive_mounted(d))
             continue;
         desktop_item_t *it = &s_items[s_count];
@@ -163,7 +165,7 @@ void desktop_fs_reload(void) {
         s_count++;
     }
 
-    if (s_count < DESKTOP_MAX_ITEMS) { /* the Trash, bottom right */
+    if (s_count < DESKTOP_MAX_ITEMS) { /* the Trash */
         desktop_item_t *it = &s_items[s_count];
         memset(it, 0, sizeof(desktop_item_t));
         strcpy(it->name, "Trash");
@@ -236,8 +238,6 @@ bool desktop_fs_add_app(const char *app_name) {
     return ok;
 }
 
-/* Real path of a desktop item ("/DESKTOP/NAME.APP" for app icons, which
- * are shown without the extension). False for drive icons. */
 bool desktop_fs_item_path(int idx, char *out, int sz) {
     if (idx < 0 || idx >= s_count || !s_items[idx].used)
         return false;

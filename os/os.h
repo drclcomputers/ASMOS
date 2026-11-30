@@ -25,8 +25,7 @@ typedef struct app_descriptor_s {
     app_frame_fn on_frame;
     app_destroy_fn destroy;
     bool single_instance;
-    bool opaque_state; /* true: state does NOT start with a window* */
-    /* optional: where the state lives (dynamic apps: their own heap) */
+    bool opaque_state;
     void *(*state_alloc)(struct app_descriptor_s *d, uint32_t size);
     void (*state_free)(struct app_descriptor_s *d, void *state);
 } app_descriptor;
@@ -37,8 +36,7 @@ typedef struct {
     bool running;
     bool wants_quit;
     int task_slot;
-    bool suspended; /* stopped while not responding: its code is not called
-                       again (Monitor: Switch To resumes, End Task ends) */
+    bool suspended;
 } app_instance_t;
 
 void os_install_app(app_descriptor *desc);
@@ -46,9 +44,9 @@ void os_uninstall_app(app_descriptor *desc);
 window *os_instance_window(const app_instance_t *a);
 app_instance_t *os_launch_app(app_descriptor *desc);
 void os_quit_app(app_instance_t *inst);
-/* the instance with this state (an app's window couldn't be made: it
- * mustn't run on without one) */
+
 void os_quit_app_by_state(void *state);
+void os_quit_all_apps(void); /* Log Off */
 void os_quit_app_by_desc(app_descriptor *desc);
 app_instance_t *os_find_instance(app_descriptor *desc);
 int os_find_instances(app_descriptor *desc, app_instance_t **out, int max);
@@ -64,8 +62,8 @@ void os_tick_apps(void);
 app_instance_t *os_instance_of_window(window *w);
 void os_guard_call(app_instance_t *culprit, void (*fn)(void *, void *), void *a,
                    void *b, const char *what);
-/* An instance stopped/ended by the watchdog: for Monitor to select. */
-extern int g_os_stopped_app; /* index into running_apps, -1 none */
+/* An instance stopped/ended by the watchdog */
+extern int g_os_stopped_app;
 void os_reap_dead_apps(void);
 
 extern app_descriptor *installed_apps[MAX_INSTALLED_APPS];
@@ -76,8 +74,7 @@ extern int running_app_count;
 
 extern menubar g_menubar;
 extern bool g_menubar_click_consumed;
-/* booted from the ASMOS setup floppy (kernel.c): Setup runs, nothing is
- * written to the hard disk until it says so (no ASMOS.CFG, no /DESKTOP) */
+/* booted from the ASMOS setup floppy */
 extern bool g_setup_mode;
 extern bool gui_should_exit;
 

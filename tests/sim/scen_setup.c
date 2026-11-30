@@ -163,8 +163,9 @@ int scen_setup(const char *name) {
         int cpu_was = g_sim_cpu;
         if (min) /* (setupmin: on a 386) */
             g_sim_cpu = 3;
-        bool saw_parts = false, saw_size = false, saw_set = false;
-        for (int pg = 0; pg < 8 && !BTN("Install"); pg++) {
+        bool saw_parts = false, saw_size = false, saw_set = false,
+             saw_user = false;
+        for (int pg = 0; pg < 9 && !BTN("Install"); pg++) {
             control *net = NULL, *media = NULL, *games = NULL, *minr = NULL,
                     *snd = NULL;
             for (control *c = w->controls; c; c = c->next) {
@@ -201,10 +202,30 @@ int scen_setup(const char *name) {
                 saw_set = true;
                 sim_shot("su_settings");
             }
+            control *ed[3] = {NULL, NULL, NULL};
+            int ne = 0;
+            for (control *c = w->controls; c; c = c->next)
+                if (c->type == CTL_EDIT && ne < 3)
+                    ed[ne++] = c;
+            if (ne == 3 && !strcmp(ctl_text(ed[0]), "Admin")) {
+                saw_user = true; /* the first user: a name, a password */
+                sim_shot("su_user");
+                ctl_set_text(ed[0], "Dana");
+                ctl_set_text(ed[1], "pw1");
+                ctl_set_text(ed[2], "pw2");
+                CLICK("Continue");
+                window *m = wm_focused_window();
+                T("the user: two passwords not the same, says so", m && m != w);
+                if (m && m != w)
+                    wm_close(m);
+                sim_frames(2);
+                ctl_set_text(ed[2], "pw1");
+            }
             CLICK("Continue");
         }
-        T("the pages: what you want, how much, settings",
-          saw_parts && saw_set && (saw_size || !strcmp(name, "setupkeep")));
+        T("the pages: what you want, how much, settings, the user",
+          saw_parts && saw_set && saw_user &&
+              (saw_size || !strcmp(name, "setupkeep")));
         sim_shot("su3");
         uint32_t t0 = 0;
         (void)t0;
@@ -251,6 +272,19 @@ int scen_setup(const char *name) {
         }
         T("same as the floppy's",
           n1 == n2 && n1 > 100000 && !memcmp(k1, k2, n1));
+        {
+            static char ub[256];
+            int un = 0;
+            snprintf(p, sizeof p, "%s/SYSTEM/USERS.INI", root);
+            if (fs_open(p, &f)) {
+                un = fs_read(&f, ub, sizeof ub - 1);
+                fs_close(&f);
+            }
+            ub[un > 0 ? un : 0] = 0;
+            T("the user: Dana, an administrator, a password (not as typed)",
+              !strncmp(ub, "Dana|A|", 7) && strlen(ub) > 15 &&
+                  !strstr(ub, "pw1"));
+        }
         snprintf(p, sizeof p, "%s/APPS/Games/Sudoku.APP", root);
         if (min) {
             T("Minimal, no games: none", !fs_find(p, &de));

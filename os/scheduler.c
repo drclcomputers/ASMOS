@@ -14,6 +14,7 @@
 #include "os/print.h"
 #include "os/watchdog.h"
 #include "ui/cursor.h"
+#include "ui/login.h"
 #include "ui/popup.h"
 #include "ui/saver.h"
 
@@ -141,8 +142,6 @@ void task_yield(void) {
     if (next == old)
         return;
 
-    /* Each task resumes in the address space it left in (task 0 may be
-     * inside an app's context). Paging off: CR3 is never touched. */
     uint32_t new_cr3 = 0;
     if (vmm_enabled()) {
         uint32_t cur_cr3 = vmm_current();
@@ -214,11 +213,10 @@ static void open_monitor(void) {
 }
 
 static void handle_global_shortcuts(void) {
-    if (wm_switcher_key()) /* Alt+Tab, or its list is up */
+    if (wm_switcher_key()) /* Alt+Tab */
         return;
     uint8_t sc = kb.last_scancode;
-    /* Monitor: Ctrl+Shift+Esc, Ctrl+Alt+Win, Ctrl+Alt+Del (also asked for
-     * by the watchdog when an app was stuck: os/watchdog.h) */
+    /* Monitor: Ctrl+Shift+Esc, Ctrl+Alt+Win, Ctrl+Alt+Del */
     bool monitor = kb.key_pressed &&
                    ((kb.ctrl && kb.shift && sc == ESC) ||
                     (kb.ctrl && kb.alt &&
@@ -229,13 +227,12 @@ static void handle_global_shortcuts(void) {
         return;
     }
 
-    /* End the focused app at once: Win+Shift+Q or Ctrl+Shift+Q (no "save
-     * changes?"; Ctrl+Q below closes politely) */
+    /* End the focused app at once */
     if (kb.key_pressed && (kb.win || kb.ctrl) && kb.shift && sc == Q_KEY) {
         kb.key_pressed = false;
         app_instance_t *a = os_instance_of_window(wm_focused_window());
         if (a && a->desc != &monitor_app) {
-            a->suspended = true; /* skip its destroy: it may be the problem */
+            a->suspended = true; /* skip its destroy */
             os_quit_app(a);
         }
         return;
@@ -245,33 +242,44 @@ static void handle_global_shortcuts(void) {
         window *fw = wm_focused_window();
         if (fw && (fw->on_close || os_instance_of_window(fw))) {
             kb.key_pressed = false;
-            wm_close(fw); /* (asks first if it has unsaved changes) */
+            wm_close(fw);
         }
     }
 }
 
 // Kernel main loop
 void scheduler_kernel_task(void) {
-    wm_invalidate_all(); /* the screen may hold anything (text shell) */
+    wm_invalidate_all();
     while (!gui_should_exit) {
         uint32_t frame_start = time_millis();
 
-        wd_heartbeat(); /* before reading input: os/watchdog.h */
+        wd_heartbeat();
         g_menubar_click_consumed = false;
         ps2_update();
         joy_update();
         net_poll();
         speaker_update();
-        audio_update(); /* MIDI plays from here (lib/audio.h) */
-        print_pump();   /* the print queue: what the printer takes now */
+        audio_update(); /* MIDI plays from here */
+        print_pump();   /* the print queue */
         fdd_poll();     /* floppy motors stop when idle */
 
-        if (saver_update()) { /* screen saver up: it is the whole frame */
+        if (saver_update()) {
             os_tick_apps();
             os_reap_dead_apps();
             wd_heartbeat();
             saver_draw();
-            cursor_frame(false); /* no pointer over the saver */
+            cursor_frame(false);
+            blit();
+            do {
+                task_yield();
+            } while ((time_millis() - frame_start) < (uint32_t)cfg_frame_ms());
+            continue;
+        }
+        if (login_update()) {
+            os_tick_apps();
+            os_reap_dead_apps();
+            wd_heartbeat();
+            cursor_frame(true);
             blit();
             do {
                 task_yield();
@@ -285,9 +293,9 @@ void scheduler_kernel_task(void) {
         wm_sync_menubar(&g_menubar);
         menubar_layout(&g_menubar);
 
-        popup_update(); /* an open context menu gets input first */
+        popup_update();
         menubar_update(&g_menubar);
-        ctl_dispatch(); /* controls get their clicks/keys first */
+        ctl_dispatch();
         os_tick_apps();
         wm_update_all();
 
@@ -295,12 +303,11 @@ void scheduler_kernel_task(void) {
 
         desktop_on_frame();
         wd_heartbeat();
-        /* draw what changed (ui/window.h, lazy redraw) and send only
-         * those rows; an idle desktop draws and sends nothing */
+
         int y0, y1;
         int drawn = wm_compose(&g_menubar, &y0, &y1);
         wd_heartbeat();
-        cursor_frame(true); /* shape; the timer interrupt moves it */
+        cursor_frame(true);
         if (drawn == WM_FRAME_FULL)
             blit();
         else if (drawn == WM_FRAME_PART)
@@ -308,10 +315,6 @@ void scheduler_kernel_task(void) {
         else
             gpu_blit_skip();
 
-        /* Background tasks (gopher, `run`) get a turn every frame, then
-         * the rest of the frame's time if any is left. (Only the leftover
-         * used to be given: when a frame took longer than cfg_frame_ms(),
-         * as on a 386, tasks never ran at all.) */
         do {
             task_yield();
         } while ((time_millis() - frame_start) < (uint32_t)cfg_frame_ms());

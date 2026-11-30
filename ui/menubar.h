@@ -10,7 +10,7 @@
 #include "lib/string.h"
 
 #define MAX_MENUS 17
-#define MAX_MENU_ITEMS 16 /* items in a menu or submenu */
+#define MAX_MENU_ITEMS 16
 #define MENU_ITEM_H 10
 #define MENU_ITEM_MIN_W 60
 
@@ -21,7 +21,7 @@ struct menu;
 
 typedef struct {
     char *label;
-    struct menu *sub; /* a submenu (an arrow on the right), or NULL */
+    struct menu *sub; /* a submenu or NULL */
     MenuAction action;
     MenuActionUD action_ud;
     void *userdata;
@@ -34,7 +34,7 @@ typedef struct menu {
     menu_item items[MAX_MENU_ITEMS];
     int item_count;
     bool open;
-    bool is_sub; /* a submenu: no submenus inside it (one level) */
+    bool is_sub; /* a submenu: no submenus inside it */
     int bar_x;
     int bar_w;
 } menu;
@@ -44,11 +44,11 @@ typedef struct {
     int menu_count;
     int open_index;
     int sub_item; /* item of the open menu whose submenu shows, or -1 */
-    /* paging, when the menus don't fit across the screen */
+
     int first;                    /* first menu shown */
     int pages[MAX_MENUS], npages; /* where the earlier pages start (<<) */
     int prev_x, next_x;           /* the << and >> buttons, -1 = not shown */
-    const void *owner; /* whose menus: paging resets for another window */
+    const void *owner;
 } menubar;
 
 extern menubar g_menubar;
@@ -59,21 +59,20 @@ void menu_add_item(menu *m, char *label, MenuAction action);
 void menu_add_item_ud(menu *m, char *label, MenuActionUD action,
                       void *userdata);
 void menu_add_separator(menu *m);
-/* An item that opens a submenu to the side (hover or click), like the
- * program groups of Windows. One level deep. The submenu is allocated;
- * menu_free_subs() frees those of a menu (windows do it when closed). */
+
 menu *menu_add_submenu(menu *m, char *label);
 void menu_free_subs(menu *m);
-void menu_clear(menu *m);                /* no items (frees the submenus) */
+void menu_clear(menu *m);                /* no items -> frees the submenus */
 void menu_enable_last(menu *m, bool on); /* grey out the last item */
 void menu_item_run(const menu_item *it); /* run its command */
-/* set by the .APP loader: runs a dynamic app's menu command guarded */
+
 extern void (*g_menu_call_hook)(void *state, MenuActionUD fn, void *user);
 void menubar_layout(menubar *mb);
 void menubar_draw(menubar *mb);
 void menubar_update(menubar *mb);
 void menubar_close_all(menubar *mb);
 
-void menubar_clock_text(char *out); /* 9 bytes */
+#define MENUBAR_CLOCK_SZ 12
+void menubar_clock_text(char *out);
 
 #endif

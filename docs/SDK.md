@@ -130,7 +130,9 @@ From `asmos.h` you can use what ASMOS's own apps use:
 - strings and numbers: `strlen`, `strcpy`, `strcmp`, `snprintf`,
   `str_to_int`, `path_join`,
   `isqrt`, `rand_next`, `memcpy`, `memset`...
-- time and sound: `time_rtc_local`, `time_weekday`..., `speaker_beep_async`,
+- time and sound: `time_rtc_local`, `time_weekday`..., `time_text` and
+  `date_text` (as the user wants them: 12 or 24 hours, the date's order),
+  `speaker_beep_async`,
   `audio_open` / `audio_play` (WAV, MIDI, CD tracks)
 - settings: `app_prefs_get_int`, `app_prefs_set_int`...
 - GIF, JPEG and BMP in memory: `image_info`, `image_decode` to the

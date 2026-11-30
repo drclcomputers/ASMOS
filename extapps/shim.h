@@ -21,7 +21,6 @@
 #include "network/dns.h"
 #include "network/net.h"
 
-/* the code points of bytes 0x80..0xFF in the code page in use (API 14) */
 const uint16_t *app_codepage(void);
 #include "lib/string.h"
 #include "lib/time.h"
@@ -31,7 +30,7 @@ const uint16_t *app_codepage(void);
 #include "ui/ui.h"
 #include "ui/uifont.h"
 
-extern const os_api_t *A; /* the API, set on every call into the app */
+extern const os_api_t *A;
 
 typedef struct {
     char name[32];
@@ -39,14 +38,10 @@ typedef struct {
     void (*init)(void *), (*frame)(void *), (*destroy)(void *);
 } app_meta_t;
 
-/* heap_kb | APP_HEAP_PLUS_SCREEN: that much and one screen's pixels more
- * (width x height bytes), for a canvas as big as the screen */
 #define APP_HEAP_PLUS_SCREEN 0x80000000u
 #define APP_META(nm, type, single, heap_kb, fi, ff, fd)                        \
     const app_meta_t app_meta = {nm, sizeof(type), single, heap_kb, fi, ff, fd}
 
-/* kernel globals the apps read: through the API. (So `kb` and `mouse` are
- * macros: write kb.ctrl or &kb, never api->kb, which they would expand.) */
 #undef UI_FONT_BOLD
 #undef UI_FONT_SMALL
 #undef UI_FONT_TERM
@@ -56,13 +51,15 @@ typedef struct {
 #define kb (*A->kb)
 #define mouse (*A->mouse)
 #define joy (*A->joy)
+
+void time_text(const time_full_t *t, bool secs, char *out, int sz);
+void date_text(const time_full_t *t, char *out, int sz);
 #define pit_ticks (A->time_millis())
 int shim_screen_w(void), shim_screen_h(void);
 #define g_screen_width (shim_screen_w())
 #define g_screen_height (shim_screen_h())
 #define g_clip_history_current (A->clip->history_current())
 
-/* file the OS asks the app to open (FileF double-click); see open_request */
 bool app_open_request(char *path, int sz);
 
 #endif

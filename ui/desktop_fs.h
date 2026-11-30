@@ -17,10 +17,10 @@
 #define DESKTOP_ITEM_APP 2
 #define DESKTOP_ITEM_FDD 3
 #define DESKTOP_ITEM_HDD DESKTOP_ITEM_FDD
-#define DESKTOP_ITEM_TRASH 4 /* the Trash (bottom right; /TRASH) */
+#define DESKTOP_ITEM_TRASH 4
 
 #define DESKTOP_MAX_ITEMS 256
-#define DESKTOP_NAME_MAX FS_NAME_SZ /* long names */
+#define DESKTOP_NAME_MAX FS_NAME_SZ
 #define DESKTOP_APP_EXT "APP"
 
 typedef struct {
@@ -31,12 +31,13 @@ typedef struct {
 
     int x, y;
     bool selected;
-    bool full; /* the Trash: has something in it */
+    bool full;
     bool dragging;
     int drag_off_x, drag_off_y;
 } desktop_item_t;
 
 void desktop_fs_init(void);
+void desktop_fs_reinit(void);
 void desktop_fs_reload(void);
 void desktop_fs_set_dirty(void);
 bool desktop_fs_is_dirty(void);

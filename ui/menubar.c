@@ -28,7 +28,7 @@
 #define DROP_SEP WHITE
 #define DROP_DIS WHITE
 #define PADDING 4
-#define CLOCK_CHARS 8
+#define CLOCK_CHARS (g_cfg.clock_12h ? 11 : 8)
 #define CLOCK_W (CLOCK_CHARS * 5 + PADDING * 2)
 
 void menubar_init(void) {
@@ -125,10 +125,10 @@ static void call_item(void *item, void *unused) {
         it->action();
 }
 
-/* .APP items through their hook; built-in ones guarded (os.h) */
+/* .APP items through their hook */
 void menu_item_run(const menu_item *item) {
-    wm_invalidate_all();  /* a command can change anything on screen */
-    menu_item it = *item; /* the command may rebuild its menu */
+    wm_invalidate_all();
+    menu_item it = *item;
     if (it.dyn_state && g_menu_call_hook)
         g_menu_call_hook(it.dyn_state, it.action_ud, it.userdata);
     else if (it.action_ud || it.action)
@@ -150,9 +150,6 @@ void menubar_close_all(menubar *mb) {
 
 #define PAGE_BTN_W 14
 
-/* Places the titles: from `first`, while they fit. If some are left over,
- * a >> at the right end shows the next page; on a later page a << after
- * the clock goes back. Menus not on this page get bar_w = 0. */
 void menubar_layout(menubar *mb) {
     if (mb->first >= mb->menu_count)
         mb->first = 0, mb->npages = 0;
@@ -171,7 +168,7 @@ void menubar_layout(menubar *mb) {
         int tw = text_width(m->title, UI_FONT_SMALL) + PADDING * 2;
         int need = tw + (i < mb->menu_count - 1 ? PAGE_BTN_W + 4 : 0);
         if (full || (i > mb->first && x + need > right)) {
-            full = true; /* this and the rest: the next page */
+            full = true;
             m->bar_x = m->bar_w = 0;
             if (mb->next_x < 0)
                 mb->next_x = right - PAGE_BTN_W;
@@ -183,7 +180,7 @@ void menubar_layout(menubar *mb) {
     }
 }
 
-/* the first menu of the next page (after the last one shown) */
+/* the first menu of the next page */
 static int next_page_start(const menubar *mb) {
     for (int i = mb->menu_count - 1; i >= mb->first; i--)
         if (mb->menus[i].bar_w)
@@ -203,28 +200,13 @@ static void draw_page_btn(int x, bool next) {
     }
 }
 
-static void write_2digit(char *buf, uint8_t val) {
-    buf[0] = '0' + (val / 10);
-    buf[1] = '0' + (val % 10);
-}
-
-/* "HH:MM:SS", or "HH:MM" (Settings > Performance: one redraw a minute) */
 void menubar_clock_text(char *out) {
     time_full_t t = time_rtc_local();
-    write_2digit(out + 0, t.hours);
-    out[2] = ':';
-    write_2digit(out + 3, t.minutes);
-    out[5] = '\0';
-    if (g_cfg.clock_no_secs)
-        return;
-    out[5] = ':';
-    write_2digit(out + 6, t.seconds);
-    out[8] = '\0';
+    cfg_time_text(&t, !g_cfg.clock_no_secs, out, MENUBAR_CLOCK_SZ);
 }
 
 // dropdowns
-
-#define ARROW_W 8 /* room for the submenu arrow */
+#define ARROW_W 8
 
 static int drop_width(const menu *m) {
     int dw = MENU_ITEM_MIN_W;
@@ -296,7 +278,7 @@ static void draw_drop(const menu *m, int x, int y, int sel_item) {
 
         unsigned char fg = it->disabled ? DROP_DIS : DROP_FG;
         draw_string(x + PADDING, iy + 2, it->label, fg, UI_FONT_SMALL);
-        if (it->sub) { /* a small triangle pointing right */
+        if (it->sub) {
             int ax = x + dw - ARROW_W, ay = iy + MENU_ITEM_H / 2;
             for (int k = 0; k < 4; k++)
                 fill_rect(ax + k, ay - 3 + k, 1, 7 - 2 * k, fg);
@@ -309,7 +291,7 @@ void menubar_draw(menubar *mb) {
 
     int cursor_x = 2;
 
-    char clock_str[9];
+    char clock_str[MENUBAR_CLOCK_SZ];
     menubar_clock_text(clock_str);
     draw_string(cursor_x, 2, clock_str, BAR_FG, 2);
     cursor_x += CLOCK_W;
@@ -323,7 +305,7 @@ void menubar_draw(menubar *mb) {
     for (int i = 0; i < mb->menu_count; i++) {
         menu *m = &mb->menus[i];
         if (!m->bar_w)
-            continue; /* on another page */
+            continue;
         if (m->open)
             fill_rect(m->bar_x, 0, m->bar_w, MENUBAR_H, DROP_SEL);
         draw_string(m->bar_x + PADDING, 2, m->title, BAR_FG, UI_FONT_SMALL);
@@ -341,10 +323,10 @@ void menubar_draw(menubar *mb) {
 
 void menubar_update(menubar *mb) {
     menubar_layout(mb);
-    if (mb->open_index >= 0 && kb.key_pressed) { /* a menu open: its keys */
+    if (mb->open_index >= 0 && kb.key_pressed) {
         if (kb.last_scancode == ESC)
             menubar_close_all(mb);
-        kb.key_pressed = false; /* (not for the window under it) */
+        kb.key_pressed = false;
         kb.last_char = 0;
     }
     if (mouse.left_clicked && mouse.y < MENUBAR_H) {
@@ -352,7 +334,7 @@ void menubar_update(menubar *mb) {
         mouse.left_clicked = false;
 
         if (mouse.x < 2 + CLOCK_W) {
-            appload_run_named("Clock", NULL); /* /APPS: an .APP now */
+            appload_run_named("Clock", NULL);
             return;
         }
         if (mb->next_x >= 0 && mouse.x >= mb->next_x &&
@@ -389,7 +371,7 @@ void menubar_update(menubar *mb) {
         return;
     }
 
-    /* the submenu: open while the mouse is on its item or inside it */
+    /* the submenu */
     if (mb->open_index >= 0) {
         menu *m = &mb->menus[mb->open_index];
         int dw = drop_width(m), dy = MENUBAR_H;
@@ -401,15 +383,13 @@ void menubar_update(menubar *mb) {
             int idx = (mouse.y - dy) / MENU_ITEM_H;
             const menu_item *it = &m->items[idx];
             int want = it->sub && !it->disabled ? idx : -1;
-            /* With a submenu showing, another row takes over only once the
-             * mouse rests on it: on the way across to the submenu it may
-             * brush the row below (as Windows does). */
+
             static int s_pending = -2;
             static uint32_t s_since;
             if (want == mb->sub_item) {
                 s_pending = -2;
             } else if (mb->sub_item < 0) {
-                mb->sub_item = want; /* nothing open: at once */
+                mb->sub_item = want;
             } else if (want != s_pending) {
                 s_pending = want;
                 s_since = pit_ticks;
@@ -446,7 +426,7 @@ void menubar_update(menubar *mb) {
             int idx = (mouse.y - dy) / MENU_ITEM_H;
             if (idx >= 0 && idx < m->item_count) {
                 menu_item *it = &m->items[idx];
-                if (it->sub) { /* a group: it stays open */
+                if (it->sub) {
                     mb->sub_item = it->disabled ? -1 : idx;
                     return;
                 }
