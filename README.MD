@@ -115,11 +115,31 @@ Features
 Screenshots
 =============================================================================
 
+The boot screen is from 86Box; the rest are from the test simulator
+(tests/sim), at 640x400, and those taken at 320x200 are shown twice the
+size.
+
 ![Boot sequence with diagnostics](resources/boot.png)
 
 The same desktop at 320x200, for slow machines:
 
 ![The desktop at 320x200](resources/desktop-320.png)
+
+Logging on
+-----------------------------------------------------------------------------
+
+The login screen, with the user's picture. One user without a password:
+no login screen at all.
+
+![The login screen](resources/login.png)
+
+Users (Settings > System > Users...). Bob isn't an administrator, so the
+start-up settings behind are greyed out for him:
+
+![Users](resources/users.png)
+
+The desktop
+-----------------------------------------------------------------------------
 
 The Apps menu. Each folder in /APPS is a group:
 
@@ -129,13 +149,55 @@ Alt+Tab:
 
 ![The Alt+Tab switcher](resources/alt-tab.png)
 
+A minimized window with a long title shows its app's name; resting the
+mouse on it shows the whole title:
+
+![The taskbar](resources/taskbar.png)
+
+Settings > Clock: 12 or 24 hours, and the date's order:
+
+![Settings: the clock](resources/clock.png)
+
 Settings > Display > Edit Pattern. An 8x8 editor for the desktop pattern:
 
 ![The desktop pattern editor](resources/pattern-editor.png)
 
+Settings > Devices > Mouse:
+
+![Mouse settings](resources/mouse.png)
+
 Right-click a folder > Compress...:
 
 ![The Compress dialog](resources/compress.png)
+
+Apps
+-----------------------------------------------------------------------------
+
+World View on FrogFind, the search engine for old computers:
+
+![World View](resources/worldview.png)
+
+World View in Gopherspace, and its bookmarks:
+
+![World View: Gopher](resources/worldview-gopher.png)
+
+![World View: bookmarks](resources/worldview-bookmarks.png)
+
+Picture Viewer, a 24-bit BMP shown in 256 colours:
+
+![Picture Viewer](resources/picview.png)
+
+ASMDraw:
+
+![ASMDraw](resources/asmdraw.png)
+
+Solitaire:
+
+![Solitaire](resources/solitaire.png)
+
+Character Map:
+
+![Character Map](resources/charmap.png)
 
 ASMTerm, the shell in a window:
 
@@ -145,9 +207,20 @@ Monitor (Ctrl+Alt+Del): the running apps, End Task, memory and CPU:
 
 ![Monitor](resources/monitor.png)
 
-Setup, choosing what to do with the disk:
+Setup
+-----------------------------------------------------------------------------
+
+Choosing what to do with the disk:
 
 ![Setup: the disk page](resources/setup-disk.png)
+
+What you want on it, how much of ASMOS, and your user:
+
+![Setup: what you want](resources/setup-parts.png)
+
+![Setup: how much](resources/setup-size.png)
+
+![Setup: your user](resources/setup-user.png)
 
 ![Setup: finished](resources/setup-done.png)
 

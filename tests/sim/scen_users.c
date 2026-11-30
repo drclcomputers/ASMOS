@@ -4,6 +4,7 @@
 #include "os/users.h"
 #include "scen.h"
 #include "ui/effects.h"
+#include "ui/fileops.h"
 #include "ui/login.h"
 #include "ui/uifont.h"
 
@@ -547,5 +548,148 @@ static int limits(void) {
 int scen_limits(const char *name) {
     if (!strcmp(name, "limits"))
         return limits();
+    return -1;
+}
+
+/* pictures for README.MD: the login screen, Users, the clock (staged) */
+static int readme_users(void) {
+    dir_entry_t de;
+    fs_delete(USERS_FILE);
+    users_init();
+    users_log_on(0);
+    g_cfg.reduce_motion = 1;
+    if (users_find("Bob") < 0)
+        users_add("Bob", "pw", false);
+    /* a picture: a little face */
+    static uint8_t px[32 * 32];
+    static uint8_t pal[16][3];
+    gpu_palette(pal, 16);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            int dx = x - 16, dy = y - 16, r2 = dx * dx + dy * dy;
+            uint8_t c = LIGHT_CYAN;
+            if (r2 < 13 * 13)
+                c = YELLOW;
+            if ((dx == -5 || dx == 4) && dy >= -6 && dy <= -3)
+                c = BLACK;
+            if (dy >= 4 && dy <= 6 && dx >= -6 && dx <= 6 &&
+                (dy == 6 || dx == -6 || dx == 6))
+                c = BLACK;
+            px[y * 32 + x] = c;
+        }
+    bmp_save("/FACE.BMP", px, 32, 32, 32, (const uint8_t (*)[3])pal, 16);
+    users_set_picture(users_find("Bob"), "/FACE.BMP");
+    (void)de;
+
+    /* the login screen */
+    login_show(false);
+    login_fill("Bob", "pw");
+    mouse.x = SCREEN_WIDTH / 2 + 70;
+    mouse.y = SCREEN_HEIGHT / 2 + 60;
+    sim_frames(3);
+    sim_shot("rm_login");
+    login_submit();
+    sim_frames(3);
+    for (int i = 0; i < 40 && login_animating(); i++)
+        sim_frames(1);
+    g_cfg.reduce_motion = 1; /* (Bob's defaults: animations on) */
+
+    /* Settings > Clock, 12 hours */
+    g_cfg.clock_12h = 1;
+    g_cfg.date_order = DATE_MDY;
+    sim_launch("Settings");
+    sim_frames(3);
+    window *sw = wm_focused_window();
+    for (control *c = sw->controls; c; c = c->next)
+        if (c->type == CTL_TABS)
+            ctl_set_value(c, 2);
+    sw->x = 40;
+    sw->y = 30;
+    wm_invalidate_all();
+    mouse.x = 420;
+    mouse.y = 330;
+    sim_frames(4);
+    sim_shot("rm_clock");
+
+    /* Users, over Settings > System */
+    for (control *c = sw->controls; c; c = c->next)
+        if (c->type == CTL_TABS)
+            ctl_set_value(c, 6);
+    sim_frames(2);
+    sim_launch("Users");
+    sim_frames(3);
+    window *uw = wm_focused_window();
+    uw->x = 200;
+    uw->y = 120;
+    wm_invalidate_all();
+    mouse.x = 520;
+    mouse.y = 330;
+    sim_frames(4);
+    sim_shot("rm_users");
+    os_quit_all_apps();
+    sim_frames(4);
+
+    /* the taskbar: a minimized page, its tooltip */
+    extern app_descriptor teditor_app;
+    app_instance_t *ti = os_launch_app(&teditor_app);
+    sim_frames(3);
+    window *tw = ti ? *(window **)ti->state : NULL;
+    if (tw) {
+        tw->title = "Retrocomputing - Wikipedia, the free encyclopedia";
+        tw->minimized = true;
+    }
+    sim_launch("Calculator");
+    sim_frames(3);
+    window *cw = wm_focused_window();
+    cw->x = 380;
+    cw->y = 60;
+    wm_invalidate_all();
+    sim_move(8, SCREEN_HEIGHT - 4);
+    for (int i = 0; i < 60; i++)
+        sim_frames(1);
+    sim_shot("rm_taskbar");
+    os_quit_all_apps();
+    sim_frames(4);
+    g_cfg.clock_12h = 0;
+    g_cfg.date_order = DATE_DMY;
+
+    /* the Apps menu: a group open, a few windows behind */
+    sim_launch("Calendar");
+    sim_frames(3);
+    window *kw = wm_focused_window();
+    kw->x = 400;
+    kw->y = 170;
+    fo_open(NULL, "/APPS");
+    sim_frames(3);
+    window *fw = wm_focused_window();
+    fw->x = 230;
+    fw->y = 24;
+    wm_invalidate_all();
+    sim_frames(2);
+    menubar *mb = &g_menubar;
+    for (int i = 0; i < mb->menu_count; i++)
+        if (!strcmp(mb->menus[i].title, "Apps")) {
+            sim_click(mb->menus[i].bar_x + 3, 3);
+            sim_frames(2);
+            int iy = MENUBAR_H + 4;
+            sim_move(mb->menus[i].bar_x + 12, iy);
+            sim_frames(2);
+            sim_click(mb->menus[i].bar_x + 12, iy);
+            sim_frames(2);
+            sim_move(mb->menus[i].bar_x + 110, iy + MENU_ITEM_H * 2);
+            sim_frames(3);
+            break;
+        }
+    sim_shot("rm_apps");
+    menubar_close_all(mb);
+    os_quit_all_apps();
+    sim_frames(4);
+    g_cfg.date_order = DATE_DMY;
+    return 0;
+}
+
+int scen_readme_users(const char *name) {
+    if (!strcmp(name, "readmeusers"))
+        return readme_users();
     return -1;
 }
