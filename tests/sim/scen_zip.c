@@ -142,7 +142,8 @@ int scen_zip(const char *name) {
         fs_delete("/ASMOS.CFG");
         fs_create("/ASMOS.CFG", &f);
         g_cfg.version = 2;
-        fs_write(&f, &g_cfg, sizeof(g_cfg) - 32);
+        /* (it ends before the pattern) */
+        fs_write(&f, &g_cfg, __builtin_offsetof(os_config_t, wall_custom));
         fs_close(&f);
         memset(g_cfg.wall_custom, 0, 32);
         cfg_load();

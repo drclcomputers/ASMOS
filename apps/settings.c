@@ -20,6 +20,7 @@
 #include "os/users.h"
 #include "ui/saver.h"
 #include "ui/uifont.h"
+#include "ui/wallpic.h"
 
 enum { P_WALL, P_SOUND, P_CLOCK, P_NET, P_PRINT, P_DEVICES, P_SYSTEM };
 
@@ -51,6 +52,10 @@ typedef struct {
     control *dhcp, *net_state; /* Network: DHCP */
     int net_shown;
     control *colors;
+    /* the picture: the Edit button (Picture... for one), its window's */
+    control *b_edit, *pic_name, *pic_preview;
+    char pic_was[sizeof(g_cfg.wall_picture)];
+    uint8_t fit_was, pattern_was;
 } settings_state_t;
 
 /* the settings that take effect at the next start */
@@ -76,9 +81,12 @@ static const char *COLORS[16] = {
     "Red",       "Magenta",       "Brown",       "Light Gray",
     "Dark Gray", "Light Blue",    "Light Green", "Light Cyan",
     "Light Red", "Light Magenta", "Yellow",      "White"};
-#define NPATTERNS 6
+#define NPATTERNS 7
 static const char *PATTERNS[NPATTERNS] = {
-    "Solid", "Checkerboard", "Stripes", "Vertical stripes", "Dots", "Custom"};
+    "Solid", "Checkerboard", "Stripes", "Vertical stripes",
+    "Dots",  "Custom",       "Picture"};
+#define NFITS 3
+static const char *FITS[NFITS] = {"Centre", "Tile", "Stretch"};
 
 static void set_dirty(settings_state_t *s, bool d) {
     s->dirty = d;
@@ -111,6 +119,9 @@ static void paint_preview(control *c, int x, int y, int w, int h) {
             for (int xx = 2; xx < w; xx += 4)
                 draw_dot(x + xx, y + yy, b);
         break;
+    case WALLPAPER_PICTURE:
+        wallpic_draw_scaled(x, y, w, h);
+        break;
     case WALLPAPER_CUSTOM: {
         static uint8_t row[640];
         for (int yy = 0; yy < h; yy++) {
@@ -125,15 +136,33 @@ static void paint_preview(control *c, int x, int y, int w, int h) {
     }
 }
 
+/* Edit Pattern..., or Picture... with a picture */
+static void edit_label(settings_state_t *s) {
+    if (s->b_edit)
+        ctl_set_text(s->b_edit, g_cfg.wallpaper_pattern == WALLPAPER_PICTURE
+                                    ? "Picture..."
+                                    : "Edit Pattern...");
+}
+
+static void open_picture(settings_state_t *s);
+
 // handlers
 static void on_wall(control *c, int ev) {
     settings_state_t *s = c->user;
     if (ev != EV_CHANGE)
         return;
+    uint8_t prev = g_cfg.wallpaper_pattern;
     g_cfg.wallpaper_pattern = (uint8_t)ctl_value(s->pattern);
     g_cfg.wallpaper_main_color = (uint8_t)ctl_value(s->col_a);
     g_cfg.wallpaper_secondary_color = (uint8_t)ctl_value(s->col_b);
     set_dirty(s, true);
+    edit_label(s);
+    /* Picture, none picked yet: which one */
+    if (c == s->pattern && g_cfg.wallpaper_pattern == WALLPAPER_PICTURE &&
+        !g_cfg.wall_picture[0]) {
+        open_picture(s);
+        s->pattern_was = prev; /* (Cancel: back to that) */
+    }
 }
 
 /* checkboxes store a pointer to their g_cfg byte in c->id */
@@ -714,6 +743,7 @@ static void on_pat_btn(control *c, int ev) {
         break;
     }
     case 10: /* OK: the desktop gets it */
+        edit_label(s);
         for (int i = 0; i < 32; i++)
             g_cfg.wall_custom[i] =
                 (uint8_t)(s->pat[i * 2] << 4 | s->pat[i * 2 + 1]);
@@ -726,6 +756,119 @@ static void on_pat_btn(control *c, int ev) {
         close_sub(s);
         break;
     }
+}
+
+// the desktop picture
+static void pic_shown(settings_state_t *s, bool changed) {
+    const char *n = strrchr(g_cfg.wall_picture, '/');
+    ctl_set_text(s->pic_name, g_cfg.wall_picture[0]
+                                  ? (n ? n + 1 : g_cfg.wall_picture)
+                                  : "(none)");
+    ctl_set_tooltip(s->pic_name, g_cfg.wall_picture);
+    if (s->sub)
+        wm_invalidate(s->sub);
+    wm_invalidate(s->win);
+    if (changed)
+        set_dirty(s, true);
+}
+
+static void pic_picked(void *user, const char *path) {
+    settings_state_t *s = user;
+    if (!path || !s->sub)
+        return;
+    const char *e = strlen(path) >= sizeof(g_cfg.wall_picture)
+                        ? "The picture's path is too long for the desktop."
+                        : wallpic_check(path);
+    if (e) {
+        dlg_message(s->sub, "Desktop Picture", e);
+        return;
+    }
+    snprintf(g_cfg.wall_picture, sizeof(g_cfg.wall_picture), "%s", path);
+    wallpic_forget();
+    pic_shown(s, true);
+}
+
+static void on_pic_fit(control *c, int ev) {
+    if (ev != EV_CHANGE)
+        return;
+    g_cfg.wall_fit = (uint8_t)ctl_value(c);
+    pic_shown(c->user, true);
+}
+
+static void on_pic_btn(control *c, int ev) {
+    settings_state_t *s = c->user;
+    if (ev != EV_CLICK)
+        return;
+    switch (c->id) {
+    case 0: { /* Browse... */
+        char dir[FS_PATH_SZ] = "/";
+        const char *slash = strrchr(g_cfg.wall_picture, '/');
+        if (slash && slash > g_cfg.wall_picture) {
+            int n = (int)(slash - g_cfg.wall_picture);
+            memcpy(dir, g_cfg.wall_picture, n);
+            dir[n] = 0;
+        }
+        dlg_open_file(s->sub, "Desktop Picture", dir, "BMP,JPG,JPEG,GIF",
+                      pic_picked, s);
+        break;
+    }
+    case 1: /* OK */
+        if (g_cfg.wall_picture[0]) {
+            g_cfg.wallpaper_pattern = WALLPAPER_PICTURE;
+            list_set_sel(s->pattern, WALLPAPER_PICTURE);
+        } else if (g_cfg.wallpaper_pattern == WALLPAPER_PICTURE) {
+            g_cfg.wallpaper_pattern = s->pattern_was == WALLPAPER_PICTURE
+                                          ? WALLPAPER_SOLID
+                                          : s->pattern_was;
+            list_set_sel(s->pattern, g_cfg.wallpaper_pattern);
+        }
+        edit_label(s);
+        close_sub(s);
+        wm_invalidate(s->win);
+        break;
+    case 2: /* Cancel: as it was */
+        memcpy(g_cfg.wall_picture, s->pic_was, sizeof(g_cfg.wall_picture));
+        g_cfg.wall_fit = s->fit_was;
+        g_cfg.wallpaper_pattern = s->pattern_was;
+        list_set_sel(s->pattern, s->pattern_was % NPATTERNS);
+        edit_label(s);
+        close_sub(s);
+        wm_invalidate(s->win);
+        break;
+    }
+}
+
+static void open_picture(settings_state_t *s) {
+    memcpy(s->pic_was, g_cfg.wall_picture, sizeof(s->pic_was));
+    s->fit_was = g_cfg.wall_fit;
+    s->pattern_was = g_cfg.wallpaper_pattern;
+    window *w = open_sub(s, "Desktop Picture", 260, 158);
+    if (!w)
+        return;
+    ctl_label(w, 10, 8, 50, 12, "Picture:", 0);
+    s->pic_name = ctl_label(w, 62, 8, 120, 12, "", 0);
+    control *br = ctl_button(w, 186, 6, 62, 13, "Browse...", 0, on_pic_btn);
+    br->id = 0;
+    ctl_set_tooltip(br, "A BMP, JPEG or GIF picture");
+    ctl_label(w, 10, 26, 50, 12, "Show it:", 0);
+    control *fit = ctl_combo(w, 62, 24, 90, on_pic_fit);
+    for (int i = 0; i < NFITS; i++)
+        list_add(fit, FITS[i]);
+    list_set_sel(fit, g_cfg.wall_fit < NFITS ? g_cfg.wall_fit : 0);
+    ctl_set_tooltip(fit, "Centre: around it, Color A; a picture bigger than "
+                         "the screen is made to fit");
+    s->pic_preview =
+        ctl_custom(w, 10, 44, 238, 74, paint_preview, NULL, CS_BORDER);
+    control *ok = ctl_button(w, 144, 122, 50, 13, "OK", 1, on_pic_btn);
+    ok->id = 1;
+    control *ca = ctl_button(w, 198, 122, 50, 13, "Cancel", 2, on_pic_btn);
+    ca->id = 2;
+    ctl_style_add(ok, CS_DEFAULT);
+    ctl_style_add(ca, CS_CANCEL);
+
+    g_cfg.wallpaper_pattern = WALLPAPER_PICTURE;
+    pic_shown(s, false);
+    ctl_focus(br);
 }
 
 static void open_pattern(settings_state_t *s) {
@@ -794,6 +937,8 @@ static void on_open_sub(control *c, int ev) {
         open_speed(c->user);
     else if (c->id == 3)
         os_launch_app(&users_app);
+    else if (g_cfg.wallpaper_pattern == WALLPAPER_PICTURE)
+        open_picture(c->user);
     else
         open_pattern(c->user);
 }
@@ -1142,7 +1287,10 @@ static void build(settings_state_t *s) {
         s, ctl_button(w, 178, 74, 74, 13, "Edit Pattern...", 0, on_open_sub),
         P_WALL);
     eb->id = 2;
-    ctl_set_tooltip(eb, "Draw your own 8x8 desktop pattern");
+    ctl_set_tooltip(eb, "Draw your own 8x8 desktop pattern, or pick the "
+                        "picture");
+    s->b_edit = eb;
+    edit_label(s);
     on_page(s, ctl_label(w, 10, 56, 60, 12, "Color A:", 0), P_WALL);
     s->col_a = on_page(s, ctl_combo(w, 76, 56, 96, on_wall), P_WALL);
     on_page(s, ctl_label(w, 10, 72, 60, 12, "Color B:", 0), P_WALL);

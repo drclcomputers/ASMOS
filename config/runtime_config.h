@@ -71,6 +71,8 @@ typedef struct __attribute__((packed)) {
     uint8_t wall_custom[32];
     joy_cfg_t joy;
     mouse_cfg_t mouse;
+    char wall_picture[128]; /* WALLPAPER_PICTURE */
+    uint8_t wall_fit;       /* WALL_FIT_ */
 } os_config_t;
 
 enum { DATE_DMY, DATE_MDY, DATE_YMD, DATE_ORDERS };

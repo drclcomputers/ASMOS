@@ -16,6 +16,7 @@
 #include "ui/fileops.h"
 #include "ui/netconn.h"
 #include "ui/uifont.h"
+#include "ui/wallpic.h"
 
 #define FF_DEFAULT_W 300
 #define TREE_W 78
@@ -912,6 +913,26 @@ static void menu_extract(void) {
     fo_ask_extract(s->win, p, op_done, s);
 }
 
+static bool is_picture(const char *name) {
+    const char *dot = strrchr(name, '.');
+    return dot && (!strcasecmp(dot, ".BMP") || !strcasecmp(dot, ".JPG") ||
+                   !strcasecmp(dot, ".JPEG") || !strcasecmp(dot, ".GIF"));
+}
+
+static void menu_wallpaper(void) {
+    ff_inst_t *s = active_finder();
+    if (!s)
+        return;
+    int sel = s->at_vroot ? -1 : ff_selected_file(s);
+    if (sel < 0 || !is_picture(s->items[sel].name))
+        return;
+    char p[FS_PATH_SZ];
+    item_fspath(s, s->items[sel].name, p, sizeof(p));
+    const char *e = wallpic_set(p);
+    if (e)
+        dlg_message(s->win, "Set as Wallpaper", e);
+}
+
 static void menu_get_info(void) {
     ff_inst_t *s = active_finder();
     if (!s)
@@ -1382,6 +1403,8 @@ static void view_context_menu(ff_inst_t *s, control *c) {
         menu_enable_last(m, !prot);
         if (!dir && fo_is_zip(it->name))
             menu_add_item(m, "Extract...", menu_extract);
+        if (!dir && is_picture(it->name))
+            menu_add_item(m, "Set as Wallpaper", menu_wallpaper);
         menu_add_separator(m);
         menu_add_item(m, "Rename", menu_rename);
         menu_enable_last(m, !prot);

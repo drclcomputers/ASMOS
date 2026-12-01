@@ -6,7 +6,7 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
-#define VER "4.1.2"
+#define VER "4.1.4"
 
 extern int g_screen_width;
 extern int g_screen_height;
@@ -52,7 +52,13 @@ extern unsigned int g_ram_bytes;
 #define WALLPAPER_STRIPES 2
 #define WALLPAPER_VERTICAL_STRIPES 3
 #define WALLPAPER_DOTS 4
-#define WALLPAPER_CUSTOM 5 /* g_cfg.wall_custom, 8x8 */
+#define WALLPAPER_CUSTOM 5  /* g_cfg.wall_custom, 8x8 */
+#define WALLPAPER_PICTURE 6 /* g_cfg.wall_picture: BMP, JPEG or GIF */
+
+/* how the picture covers the screen (g_cfg.wall_fit) */
+#define WALL_FIT_CENTER 0
+#define WALL_FIT_TILE 1
+#define WALL_FIT_STRETCH 2
 
 #define MENUBAR_H 10
 #define TASKBAR_H 10

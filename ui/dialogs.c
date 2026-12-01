@@ -45,7 +45,7 @@ typedef struct {
     control *tree;   /* file dialogs: folder tree */
     bool *check_out; /* dlg_input_check: receives the box on OK */
     char dir[FS_PATH_SZ];
-    char ext[16];   /* "PIC" or a list: "PIC,BMP" (the first: Save's) */
+    char ext[32];
     control *types; /* Save with a list: the type to save as */
     char typ[4][4]; /* ... the list's types */
     int ntyp;

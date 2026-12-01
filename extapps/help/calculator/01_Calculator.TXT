@@ -3,6 +3,21 @@
 Click the buttons, or type the digits, + - * / % and the dot on the
 keyboard. Enter (or =) works the result out.
 
-- C, or Esc, clears everything.
-- Backspace takes back the last digit.
+- C, or Esc, clears everything; CE only the number shown.
+- Backspace (or <-) takes back the last digit.
 - +/- changes the sign.
+- File > Copy puts the number shown on the clipboard.
+
+View picks how it works (it is remembered):
+
+- Standard: left to right, like a pocket calculator (2+3*4 is 20).
+- Scientific: * and / before + and - (2+3*4 is 14), brackets ( ),
+  x^y (^ on the keyboard), Mod, sin, cos, tan, ln, log, e^x, sqrt, x^2,
+  1/x, n!, pi and e. Inv turns sin into asin (and cos, tan), x^2 into
+  sqrt, ln into e^x, log into 10^x, x^y into the y-th root. Deg, Rad or
+  Grad: how angles are measured (click to change). Up to 12 digits; big
+  and small numbers as 1.5e+20.
+- Programmer: whole numbers of 32 bits, in Hex, Dec, Oct or Bin (the
+  number shown changes base with them). And (&), Or (|), Xor, Not (~),
+  Lsh (<) and Rsh (>) shift the bits; Mod is the remainder. In Hex, type
+  A to F too. A result that doesn't fit in 32 bits wraps round.

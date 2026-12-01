@@ -109,6 +109,10 @@ static bool read_cfg(const char *path, os_config_t *out) {
         return false;
     if (n < (int)__builtin_offsetof(os_config_t, joy))
         cfg_default_pattern(tmp.wall_custom);
+    if (n < (int)__builtin_offsetof(os_config_t, wall_fit) + 1) {
+        memset(tmp.wall_picture, 0, sizeof(tmp.wall_picture));
+        tmp.wall_fit = WALL_FIT_CENTER;
+    }
     if (tmp.magic != CFG_MAGIC)
         return false;
 
@@ -163,6 +167,8 @@ void cfg_copy_user(os_config_t *dst, const os_config_t *src) {
     dst->wallpaper_main_color = src->wallpaper_main_color;
     dst->wallpaper_secondary_color = src->wallpaper_secondary_color;
     memcpy(dst->wall_custom, src->wall_custom, sizeof(dst->wall_custom));
+    memcpy(dst->wall_picture, src->wall_picture, sizeof(dst->wall_picture));
+    dst->wall_fit = src->wall_fit;
     dst->sb16_volume = src->sb16_volume;
     dst->filef_single_window = src->filef_single_window;
     dst->saver_minutes = src->saver_minutes;

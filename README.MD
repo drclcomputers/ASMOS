@@ -1,7 +1,7 @@
 ASMOS - x86 Operating System
 =============================================================================
 
-Version 4.1.2
+Version 4.1.4
 
 A 32-bit x86 OS for the 386 era, written from scratch in assembly and C. No
 external kernel libraries. It looks and feels like a desktop from around
@@ -167,6 +167,10 @@ Settings > Clock: 12 or 24 hours, and the date's order:
 Settings > Display > Edit Pattern. An 8x8 editor for the desktop pattern:
 
 ![The desktop pattern editor](resources/pattern-editor.png)
+
+Or a picture on the desktop: Settings > Display > Pattern: Picture (a BMP,
+JPEG or GIF; centred, tiled or stretched), or right-click a picture in
+FileF > Set as Wallpaper.
 
 Settings > Devices > Mouse:
 
@@ -391,28 +395,29 @@ hourglass is showing).
 
 The bundled apps:
 
-| App                                                               | What it does                                              |
-| ----------------------------------------------------------------- | --------------------------------------------------------- |
-| FileF                                                             | file manager: copy, move, delete, rename, properties, zip |
-| TEditor                                                           | text editor                                               |
-| Settings                                                          | Display, Sound, Clock, Network, Printers, Devices, System |
-| ASMTerm                                                           | the shell in a window                                     |
-| Monitor                                                           | running apps, End Task, memory, CPU                       |
-| Print Queue                                                       | the printer's jobs (from Settings > Printers)             |
-| Joystick                                                          | calibrate the game port's stick (Settings > Devices)      |
-| Mouse                                                             | pointer and double-click speed (Settings > Devices)       |
-| Users                                                             | who logs on, passwords, pictures (Settings > System)      |
-| ASMDraw                                                           | paint: 11 tools, selection, .PIC and .BMP, 24 colours     |
-| Help                                                              | the help pages of every app                               |
-| Character Map                                                     | every character of the code page, to copy                 |
-| ClipView                                                          | the scrapbook: the last 20 texts and pictures copied      |
-| Calculator, Calendar (with notes), Clock (text or classic, alarm) | accessories                                               |
-| Audio Player                                                      | WAV and MIDI files, audio CDs                             |
-| HexView                                                           | files in hex                                              |
-| Disk Manager                                                      | disks and partitions, Format, Copy Disk, ScanDisk         |
-| Picture Viewer                                                    | BMP, GIF, JPEG and .PIC pictures, in 256 or 16 colours    |
-| World View                                                        | a web browser: HTTP, gopher, FTP, bookmarks, downloads    |
-| Puzzle, Sudoku, Solitaire (Klondike, Spider, FreeCell)            | games                                                     |
+| App                                                    | What it does                                              |
+| ------------------------------------------------------ | --------------------------------------------------------- |
+| FileF                                                  | file manager: copy, move, delete, rename, properties, zip |
+| TEditor                                                | text editor                                               |
+| Settings                                               | Display, Sound, Clock, Network, Printers, Devices, System |
+| ASMTerm                                                | the shell in a window                                     |
+| Monitor                                                | running apps, End Task, memory, CPU                       |
+| Print Queue                                            | the printer's jobs (from Settings > Printers)             |
+| Joystick                                               | calibrate the game port's stick (Settings > Devices)      |
+| Mouse                                                  | pointer and double-click speed (Settings > Devices)       |
+| Users                                                  | who logs on, passwords, pictures (Settings > System)      |
+| ASMDraw                                                | paint: 11 tools, selection, .PIC and .BMP, 24 colours     |
+| Help                                                   | the help pages of every app                               |
+| Character Map                                          | every character of the code page, to copy                 |
+| ClipView                                               | the scrapbook: the last 20 texts and pictures copied      |
+| Calculator                                             | Standard, Scientific and Programmer (hex, bin, bit ops)   |
+| Calendar (with notes), Clock (text or classic, alarm)  | accessories                                               |
+| Audio Player                                           | WAV and MIDI files, audio CDs                             |
+| HexView                                                | files in hex                                              |
+| Disk Manager                                           | disks and partitions, Format, Copy Disk, ScanDisk         |
+| Picture Viewer                                         | BMP, GIF, JPEG and .PIC pictures, in 256 or 16 colours    |
+| World View                                             | a web browser: HTTP, gopher, FTP, bookmarks, downloads    |
+| Puzzle, Sudoku, Solitaire (Klondike, Spider, FreeCell) | games                                                     |
 
 The first group is built into the kernel. The rest are .APP files in /APPS,
 loaded from disk when you start them. Setup is an .APP too, on the setup

@@ -5,6 +5,9 @@
   take effect at the next start), the desktop pattern and colours, the
   screen saver, the speed options, and Characters (the code page for
   accents and symbols).
+- The desktop's picture: Pattern: Picture, then Picture... picks a BMP,
+  JPEG or GIF and how it covers the screen: Centre (Color A around it; a
+  picture bigger than the screen is made to fit), Tile or Stretch.
 - Sound: sound on or off, the start-up chime, the Sound Blaster's volume.
 - Clock: the date, the time and the time zone; Show: 24 or 12 hours
   (2:05 PM) and how dates are written (28/11/2026, 11/28/2026,

@@ -7,7 +7,13 @@
 #include "os/api.h"
 #include "os/appload.h"
 #include "os/meminfo.h"
+#include "os/prefs.h"
 
+/* Options > Refresh speed: how often System is updated (remembered) */
+enum { SPEED_FAST, SPEED_NORMAL, SPEED_SLOW, SPEEDS };
+static const int SPEED_MS[SPEEDS] = {500, 1000, 3000};
+static const char *const SPEED_NAME[SPEEDS] = {"Fast", "Normal", "Slow"};
+static char s_speed_label[SPEEDS][12]; /* "* Normal": the one in use */
 int REFRESH_MS = 1000;
 
 typedef struct {
@@ -165,11 +171,23 @@ static void on_about(void) {
                 "Ctrl+Shift+Esc opens it from anywhere.");
 }
 
-static void change_update_speed_normal(void) { REFRESH_MS = 1500; }
+static void set_speed(int k) {
+    REFRESH_MS = SPEED_MS[k];
+    for (int i = 0; i < SPEEDS; i++)
+        snprintf(s_speed_label[i], sizeof(s_speed_label[i]), "%s %s",
+                 i == k ? "*" : " ", SPEED_NAME[i]);
+}
 
-static void change_update_speed_fast(void) { REFRESH_MS = 500; }
-
-static void change_update_speed_slow(void) { REFRESH_MS = 3000; }
+static void change_speed(int k) {
+    set_speed(k);
+    app_prefs_set_int("Monitor", "speed", k);
+    monitor_state_t *s = ui_active_state();
+    if (s)
+        s->next_refresh = 0;
+}
+static void change_update_speed_fast(void) { change_speed(SPEED_FAST); }
+static void change_update_speed_normal(void) { change_speed(SPEED_NORMAL); }
+static void change_update_speed_slow(void) { change_speed(SPEED_SLOW); }
 
 static void monitor_init(void *state) {
     monitor_state_t *s = state;
@@ -214,10 +232,12 @@ static void monitor_init(void *state) {
     menu_add_item(f, "About Monitor", on_about);
 
     menu *o = window_add_menu(w, "Options");
+    int k = app_prefs_get_int("Monitor", "speed", SPEED_NORMAL);
+    set_speed(k >= 0 && k < SPEEDS ? k : SPEED_NORMAL);
     menu *so = menu_add_submenu(o, "Refresh speed");
-    menu_add_item(so, "Fast", change_update_speed_fast);
-    menu_add_item(so, "Normal", change_update_speed_normal);
-    menu_add_item(so, "Slow", change_update_speed_slow);
+    menu_add_item(so, s_speed_label[SPEED_FAST], change_update_speed_fast);
+    menu_add_item(so, s_speed_label[SPEED_NORMAL], change_update_speed_normal);
+    menu_add_item(so, s_speed_label[SPEED_SLOW], change_update_speed_slow);
 
     char b[64];
     cpu_model_init();

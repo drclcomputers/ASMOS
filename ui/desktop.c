@@ -28,6 +28,7 @@
 #include "ui/popup.h"
 #include "ui/saver.h"
 #include "ui/uifont.h"
+#include "ui/wallpic.h"
 #include "ui/window.h"
 
 #include "os/app_registry.h"
@@ -92,6 +93,10 @@ void draw_wallpaper_pattern(void) {
             draw_pixels(0, y, SCREEN_WIDTH, 1, row, SCREEN_WIDTH);
         break;
     }
+    case WALLPAPER_PICTURE:
+        if (!wallpic_draw())
+            clear_screen(main_col);
+        break;
     case WALLPAPER_CUSTOM: {
         uint8_t *rows = kmalloc(8 * SCREEN_WIDTH);
         if (!rows) {
@@ -562,6 +567,7 @@ static void menu_net_disconnect(void) {
     netconn_disconnect(NULL, desktop_fs_set_dirty);
 }
 
+/* Disk Manager (an .APP), on its Format page */
 static void menu_format_disk(void) {
     if (!appload_run_named("Disk Manager", "format"))
         dlg_message(NULL, "Format Disk",
@@ -1224,6 +1230,11 @@ uint32_t desktop_sig(void) {
     if (g_cfg.wallpaper_pattern == WALLPAPER_CUSTOM)
         for (int i = 0; i < 32; i++)
             DMIX(g_cfg.wall_custom[i]);
+    if (g_cfg.wallpaper_pattern == WALLPAPER_PICTURE) {
+        DMIX(g_cfg.wall_fit);
+        for (const char *p = g_cfg.wall_picture; *p; p++)
+            DMIX((uint8_t)*p);
+    }
     DMIX(s_drag_idx);
     DMIX(clipboard_has_file() << 1 | g_clipboard.is_cut);
     for (const char *p = g_clipboard.name; *p; p++)

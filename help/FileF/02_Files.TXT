@@ -7,4 +7,5 @@
   files to another folder or drive.
 - Get Info: the size, the dates and the DOS name.
 - Compress and Extract (Edit menu): ZIP archives.
+- Set as Wallpaper: right-click a BMP, JPEG or GIF picture.
 - Floppies and the CD: right-click the drive to eject it.
