@@ -1,4 +1,16 @@
+#include "extapps/diskmgr/dm.h"
 #include "scen.h"
+
+/* Disk Manager, on its Format page (what was Format Disk) */
+static app_instance_t *open_format(void) {
+    app_instance_t *a = sim_launch("Disk Manager");
+    sim_frames(5);
+    if (a && a->state) {
+        ctl_set_value(((dm_t *)a->state)->tabs, P_FORMAT);
+        sim_frames(2);
+    }
+    return a;
+}
 
 int scen_storage(const char *name) {
     if (!strcmp(name, "floppy")) {
@@ -108,33 +120,24 @@ int scen_storage(const char *name) {
         wr(1, o);
         T("360 refused in a 1.44 drive", strstr(o, "cannot format") != NULL);
         /* the window */
-        app_instance_t *a = sim_launch("FORMAT");
-        sim_frames(5);
+        app_instance_t *a = open_format();
         sim_shot("fmt1");
-        typedef struct {
-            window *win;
-            control *drive, *size, *label, *quick, *start, *bar, *msg;
-            int sizes[6], nsizes;
-            uint8_t ids[2 + 8];
-            int nids;
-            bool running;
-        } fs_t;
-        fs_t *st = a->state;
+        dm_t *st = a->state;
         T("sizes: 1.44 MB first (the disk's)",
-          st->nsizes == 2 && ctl_value(st->size) == 0);
-        list_set_sel(st->size, 1);
-        ctl_set_text(st->label, "GUIDISK");
-        st->start->handler(st->start, EV_CLICK);
+          st->nsizes == 2 && ctl_value(st->fsize) == 0);
+        list_set_sel(st->fsize, 1);
+        ctl_set_text(st->flabel, "GUIDISK");
+        st->fgo->handler(st->fgo, EV_CLICK);
         sim_frames(3);
         sim_key(0x1C);
         sim_frames(30); /* Yes in the confirm box */
         sim_shot("fmt2");
-        T("formatting in steps", st->running);
+        T("formatting in steps", st->formatting);
         sim_frames(200);
-        snprintf(b, sizeof b, "msg: %s\n", ctl_text(st->msg));
+        snprintf(b, sizeof b, "msg: %s\n", ctl_text(st->fmsg));
         wr(1, b);
         T("done, 720K",
-          !st->running && strstr(ctl_text(st->msg), "730112") != NULL);
+          !st->formatting && strstr(ctl_text(st->fmsg), "730112") != NULL);
         sim_shot("fmt3");
         /* no disk in the drive: refused at once, nothing formatted */
         extern void fdc_insert_unit(int, int);
@@ -150,13 +153,13 @@ int scen_storage(const char *name) {
         o[0] = 0;
         cli_execute_command("format fdd0 /q", o, sizeof o);
         T("no disk: quick refused", strstr(o, "no disk in FDD0") != NULL);
-        st->start->handler(st->start, EV_CLICK);
+        st->fgo->handler(st->fgo, EV_CLICK);
         sim_frames(3);
         sim_key(0x1C);
         sim_frames(5);
         window *mw = wm_focused_window();
         T("no disk: the window says so, not running",
-          !st->running && mw && mw != st->win);
+          !st->formatting && mw && mw != st->win);
         sim_shot("fmt4");
         if (mw && mw != st->win)
             wm_close(mw);
@@ -189,37 +192,28 @@ int scen_storage(const char *name) {
           !e && fs_mount_drive(DRIVE_HDB) && fs_mkdir("/HDB/STUFF") &&
               !strcmp(fs_drive_label(DRIVE_HDB), "OLD"));
         desktop_fs_set_dirty();
-        app_instance_t *a = sim_launch("FORMAT");
-        sim_frames(5);
-        typedef struct {
-            window *win;
-            control *drive, *size, *label, *quick, *start, *bar, *msg;
-            int sizes[6], nsizes;
-            uint8_t ids[2 + 8];
-            int nids;
-            bool running;
-        } fs_t;
-        fs_t *st = a->state;
+        app_instance_t *a = open_format();
+        dm_t *st = a->state;
         bool hda = false;
         for (int i = 0; i < st->nids; i++)
             hda |= st->ids[i] == DRIVE_HDA;
         snprintf(b, sizeof b, "    drives: %d (%s ...)\n", st->nids,
-                 list_get(st->drive, 0));
+                 list_get(st->fdrive, 0));
         wr(1, b);
         T("FDD0 and Disk 2 listed, not ASMOS's disk",
           st->nids == 2 && st->ids[0] == DRIVE_FDD0 && st->ids[1] == 0x81 &&
-              !hda && !strcmp(list_get(st->drive, 0), "FDD0") &&
-              !strcmp(list_get(st->drive, 1), "Disk 2"));
-        ctl_set_value(st->drive, 1);
-        st->drive->handler(st->drive, EV_CHANGE);
+              !hda && !strcmp(list_get(st->fdrive, 0), "FDD0") &&
+              !strcmp(list_get(st->fdrive, 1), "Disk 2"));
+        ctl_set_value(st->fdrive, 1);
+        st->fdrive->handler(st->fdrive, EV_CHANGE);
         sim_frames(2);
         snprintf(b, sizeof b, "    size '%s', msg '%s'\n",
-                 list_get(st->size, 0), ctl_text(st->msg));
+                 list_get(st->fsize, 0), ctl_text(st->fmsg));
         wr(1, b);
         T("HDB: its size, quick only",
-          !strcmp(list_get(st->size, 0), "39 MB") && !st->quick->enabled);
-        ctl_set_text(st->label, "Data");
-        st->start->handler(st->start, EV_CLICK);
+          !strcmp(list_get(st->fsize, 0), "39 MB") && !st->fquick->enabled);
+        ctl_set_text(st->flabel, "Data");
+        st->fgo->handler(st->fgo, EV_CLICK);
         sim_frames(3);
         sim_shot("fmthdb1");
         window *cw = wm_focused_window();
@@ -227,13 +221,13 @@ int scen_storage(const char *name) {
         sim_key(0x1C); /* Yes */
         sim_frames(5);
         dir_entry_t de;
-        snprintf(b, sizeof b, "    msg '%s', label '%s'\n", ctl_text(st->msg),
+        snprintf(b, sizeof b, "    msg '%s', label '%s'\n", ctl_text(st->fmsg),
                  fs_drive_label(DRIVE_HDB));
         wr(1, b);
         T("HDB erased and mounted",
           fs_drive_mounted(DRIVE_HDB) && !fs_find("/HDB/STUFF", &de));
         T("its new label", !strcmp(fs_drive_label(DRIVE_HDB), "DATA"));
-        T("said done", strstr(ctl_text(st->msg), "Done") != NULL);
+        T("said done", strstr(ctl_text(st->fmsg), "Done") != NULL);
         T("HDA untouched", fs_find("/SYSTEM/KERNEL.SYS", &de));
         T("writable", fs_mkdir("/HDB/NEW"));
         sim_shot("fmthdb2");
@@ -247,12 +241,11 @@ int scen_storage(const char *name) {
         fdc_setup();
         fdd_init(0);
         fdd_init(1);
-        a = sim_launch("FORMAT");
-        sim_frames(5);
+        a = open_format();
         st = a->state;
         T("no floppy drive: only Disk 2",
           st->nids == 1 && st->ids[0] == 0x81 &&
-              !strcmp(list_get(st->drive, 0), "Disk 2"));
+              !strcmp(list_get(st->fdrive, 0), "Disk 2"));
         static char o[512];
         extern int cli_execute_command(const char *, char *, size_t);
         o[0] = 0;

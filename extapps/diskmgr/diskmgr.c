@@ -10,55 +10,14 @@
  * ScanDisk (a volume checked; fixed only when asked).
  */
 
-#include "drivers/ata.h"
-#include "drivers/fdd.h"
-#include "fs/diskcopy.h"
-#include "fs/fs.h"
-#include "fs/scandisk.h"
-#include "os/api.h"
-#include "ui/desktop_fs.h"
-#include "ui/uifont.h"
+#include "extapps/shim_sys.h"
 
-enum { P_DISKS, P_COPY, P_SCAN };
-enum { R_DISK = 1, R_PART, R_FDD, R_NONE };
-#define ROW(kind, unit, part) ((uint32_t)(kind) << 16 | (unit) << 8 | (part))
-#define ROW_KIND(d) ((int)((d) >> 16))
-#define ROW_UNIT(d) ((uint8_t)((d) >> 8))
-#define ROW_PART(d) ((int)((d) & 0xFF))
+#include "extapps/diskmgr/dm.h"
 
-#define MAX_ENDS (2 + ATA_MAX_DISKS + 1)
-#define MAX_PARTS 16
+dm_t *me(control *c) { return c ? c->win->userdata : NULL; }
+bool busy(dm_t *s) { return s->copying || s->checking || s->formatting; }
 
-typedef struct {
-    window *win;
-    control *tabs;
-    /* Disks */
-    control *list, *bar, *info, *b_copy, *b_scan;
-    fs_part_t part[MAX_PARTS];
-    int nparts;
-    uint8_t part_unit;
-    uint32_t rev;
-    /* Copy Disk */
-    control *from, *to, *verify, *cbar, *cmsg, *cgo;
-    dc_end_t ends[MAX_ENDS];
-    int nends;
-    char src_img[FS_PATH_SZ], dst_img[FS_PATH_SZ];
-    diskcopy_t dc;
-    bool copying, asking;
-    /* ScanDisk */
-    control *vol, *surface, *sgo, *sbar, *issues, *smsg, *sfix;
-    uint8_t vols[DRIVE_COUNT];
-    int nvols;
-    scandisk_t sd;
-    bool checking, checked, fixed;
-} dm_t;
-
-app_descriptor diskmgr_app;
-
-static dm_t *me(control *c) { return c ? c->win->userdata : NULL; }
-static bool busy(dm_t *s) { return s->copying || s->checking; }
-
-static void size_text(uint32_t sectors, char *out, int sz) {
+void size_text(uint32_t sectors, char *out, int sz) {
     if (sectors >= 20480)
         snprintf(out, sz, "%u MB", (unsigned)(sectors / 2048));
     else if (sectors >= 2048)
@@ -68,7 +27,7 @@ static void size_text(uint32_t sectors, char *out, int sz) {
         snprintf(out, sz, "%u KB", (unsigned)(sectors / 2));
 }
 
-static int home_unit(void) {
+int home_unit(void) {
     uint8_t u;
     if (g_setup_mode || !fs_drive_mounted(DRIVE_HDA) ||
         !fs_hd_where(DRIVE_HDA, &u, NULL, NULL))
@@ -286,7 +245,7 @@ static void copy_enable(dm_t *s) {
     ctl_enable(s->verify, !s->copying && !img);
     if (img)
         ctl_set_value(s->verify, 0);
-    ctl_enable(s->cgo, !s->checking);
+    ctl_enable(s->cgo, !s->checking && !s->formatting);
     ctl_set_text(s->cgo, s->copying ? "Stop" : "Copy");
 }
 
@@ -485,7 +444,7 @@ static void fill_vols(dm_t *s) {
 static void scan_enable(dm_t *s) {
     ctl_enable(s->vol, !s->checking);
     ctl_enable(s->surface, !s->checking);
-    ctl_enable(s->sgo, !s->copying && s->nvols > 0);
+    ctl_enable(s->sgo, !s->copying && !s->formatting && s->nvols > 0);
     ctl_set_text(s->sgo, s->checking ? "Stop" : "Check");
     ctl_enable(s->sfix, !busy(s) && s->checked && s->sd.nissues > 0);
 }
@@ -580,6 +539,7 @@ static void fix_choice(void *user, int choice) {
     scan_start(s);
 }
 
+/* Fix, Cancel */
 static void fix_choice2(void *user, int choice) {
     fix_choice(user, choice == 0 ? 0 : 2);
 }
@@ -606,15 +566,18 @@ static void on_fix(control *c, int ev) {
                 B2, 2, fix_choice2, s);
 }
 
-static void refresh(dm_t *s) {
+void refresh(dm_t *s) {
     fill_disks(s);
     pick_row(s);
     if (!s->copying)
         fill_ends(s);
     if (!s->checking)
         fill_vols(s);
+    if (!s->formatting)
+        format_fill(s);
     copy_enable(s);
     scan_enable(s);
+    format_enable(s);
 }
 
 static void on_tabs(control *c, int ev) {
@@ -649,6 +612,12 @@ static void on_button(control *c, int ev) {
             if (s->vols[k] == v)
                 list_set_sel(s->vol, k);
         ctl_set_value(s->tabs, P_SCAN);
+    } else if (c->id == 7) {
+        if (ROW_KIND(d) == R_FDD)
+            format_pick(s, ROW_UNIT(d) ? DRIVE_FDD1 : DRIVE_FDD0);
+        else if (ROW_KIND(d))
+            format_pick(s, (uint8_t)(HD_ID + ROW_UNIT(d)));
+        ctl_set_value(s->tabs, P_FORMAT);
     } else if (c->id == 3) {
         if (!busy(s))
             fs_rescan_volumes();
@@ -663,6 +632,8 @@ static void dm_frame(void *state) {
         return;
     if (s->copying)
         copy_frame(s);
+    else if (s->formatting)
+        format_frame(s);
     else if (s->checking)
         scan_frame(s);
     else if (s->rev != g_fs_rev)
@@ -678,7 +649,7 @@ static void dm_destroy(void *state) {
     s->copying = s->checking = false;
 }
 
-static void m_close(void) { os_quit_app_by_desc(&diskmgr_app); }
+static void m_close(void) { os_quit_app_by_desc(NULL); }
 
 static control *on(control *c, dm_t *s, int page) {
     ctl_on_page(c, s->tabs, page);
@@ -692,7 +663,8 @@ static void dm_init(void *state) {
         return;
     window *w = s->win;
     s->part_unit = 0xFF;
-    s->tabs = ctl_tabs(w, 4, 3, 288, "Disks|Copy Disk|ScanDisk", on_tabs);
+    s->tabs =
+        ctl_tabs(w, 4, 3, 288, "Disks|Format|Copy Disk|ScanDisk", on_tabs);
 
     /* Disks */
     s->list = on(ctl_list(w, 4, 20, 288, 84, LBS_HEADER, on_list), s, P_DISKS);
@@ -705,7 +677,12 @@ static void dm_init(void *state) {
                    s, P_DISKS);
     s->b_scan = on(ctl_button(w, 74, 136, 66, 13, "ScanDisk...", 2, on_button),
                    s, P_DISKS);
+    s->b_fmt = on(ctl_button(w, 144, 136, 66, 13, "Format...", 7, on_button), s,
+                  P_DISKS);
     on(ctl_button(w, 236, 136, 56, 13, "Refresh", 3, on_button), s, P_DISKS);
+
+    /* Format */
+    format_page(s, w, on);
 
     /* Copy Disk */
     on(ctl_label(w, 8, 24, 40, 12, "From:", 0), s, P_COPY);
@@ -744,13 +721,10 @@ static void dm_init(void *state) {
     menu *f = window_add_menu(w, "File");
     menu_add_item(f, "Close", m_close);
     refresh(s);
+
+    char req[16];
+    if (app_open_request(req, sizeof req) && !strcasecmp(req, "format"))
+        ctl_set_value(s->tabs, P_FORMAT);
 }
 
-app_descriptor diskmgr_app = {
-    .name = "DISKMGR",
-    .state_size = sizeof(dm_t),
-    .init = dm_init,
-    .on_frame = dm_frame,
-    .destroy = dm_destroy,
-    .single_instance = true,
-};
+APP_META("Disk Manager", dm_t, true, 704, dm_init, dm_frame, dm_destroy);

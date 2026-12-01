@@ -37,13 +37,19 @@ OBJ = $(patsubst %.asm,$(BUILD_DIR)/%.o,$(ASM_SRC)) \
 # and number helpers, linked at 0 with only what is used (--gc-sections),
 # packed by tools/mkapp.py (name, state, heap from APP_META). Where each goes
 # in /APPS, and the shortcuts to the built-in apps: extapps/MANIFEST.
-EXT_APPS    = puzzle sudoku solitaire calendar clock calculator clipview hexview asmdraw audioplayer picview
+EXT_APPS    = puzzle sudoku solitaire calendar clock calculator clipview hexview asmdraw audioplayer picview setup
 EXT_DIR     = $(BUILD_DIR)/extapps
 EXT_LIB_SRC = extapps/shim.c extapps/shim_api.c lib/string.c lib/math.c lib/mem.c \
               lib/selbox.c
 EXT_LIB_OBJ = $(patsubst %.c,$(EXT_DIR)/%.o,$(EXT_LIB_SRC))
 EXT_CFLAGS  = $(CFLAGS) -ffunction-sections -fdata-sections
 EXT_PKGS    = $(patsubst %,$(EXT_DIR)/%.APP,$(EXT_APPS))
+
+# the system tools (Disk Manager, Setup): the kernel's disk and install
+# calls too (os/appapi.h app_sys_api_t; not in the SDK)
+SYS_APPS    = setup
+SYS_LIB_OBJ = $(EXT_DIR)/extapps/shim_sys.o
+$(EXT_DIR)/extapps/shim_sys.o $(EXT_DIR)/extapps/setup.o $(EXT_DIR)/extapps/diskmgr/%.o: EXT_CFLAGS += -DEXT_APP
 
 $(EXT_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -53,22 +59,24 @@ $(EXT_DIR)/%.o: %.c
 # .APP, copied to /HELP the first time it runs: os/help.c)
 EXT_HELP    = $(wildcard extapps/help/*/*)
 
-$(EXT_DIR)/%.APP: $(EXT_DIR)/extapps/%.o $(EXT_LIB_OBJ) $(EXT_HELP)
+$(EXT_DIR)/%.APP: $(EXT_DIR)/extapps/%.o $(EXT_LIB_OBJ) $(SYS_LIB_OBJ) $(EXT_HELP)
 	$(LD) -m elf_i386 -N -Ttext 0 -nostdlib --emit-relocs --gc-sections \
 	      -e init -u on_frame -u destroy -u app_meta -o $(EXT_DIR)/$*.elf \
-	      $(EXT_DIR)/extapps/$*.o $(EXT_LIB_OBJ)
+	      $(EXT_DIR)/extapps/$*.o $(EXT_LIB_OBJ) $(if $(filter $*,$(SYS_APPS)),$(SYS_LIB_OBJ))
 	python3 tools/mkapp.py --elf $(EXT_DIR)/$*.elf --meta --out $@ \
 	      $(if $(wildcard extapps/help/$*),--help-dir extapps/help/$*) >/dev/null
 
-# an app of several files: extapps/<name>/*.c, one .APP (World View)
-EXT_MULTI   = worldview
+# an app of several files: extapps/<name>/*.c, one .APP (World View, Disk
+# Manager: a system tool)
+EXT_MULTI   = worldview diskmgr
+SYS_APPS   += diskmgr
 EXT_PKGS   += $(patsubst %,$(EXT_DIR)/%.APP,$(EXT_MULTI))
 
 define multi_app
-$(EXT_DIR)/$(1).APP: $(patsubst %.c,$(EXT_DIR)/%.o,$(wildcard extapps/$(1)/*.c)) $(EXT_LIB_OBJ) $(EXT_HELP)
+$(EXT_DIR)/$(1).APP: $(patsubst %.c,$(EXT_DIR)/%.o,$(wildcard extapps/$(1)/*.c)) $(EXT_LIB_OBJ) $(SYS_LIB_OBJ) $(EXT_HELP)
 	$(LD) -m elf_i386 -N -Ttext 0 -nostdlib --emit-relocs --gc-sections \
 	      -e init -u on_frame -u destroy -u app_meta -o $(EXT_DIR)/$(1).elf \
-	      $(patsubst %.c,$(EXT_DIR)/%.o,$(wildcard extapps/$(1)/*.c)) $(EXT_LIB_OBJ)
+	      $(patsubst %.c,$(EXT_DIR)/%.o,$(wildcard extapps/$(1)/*.c)) $(EXT_LIB_OBJ) $(if $(filter $(1),$(SYS_APPS)),$(SYS_LIB_OBJ))
 	python3 tools/mkapp.py --elf $(EXT_DIR)/$(1).elf --meta --out $$@ \
 	      $(if $(wildcard extapps/help/$(1)),--help-dir extapps/help/$(1)) >/dev/null
 endef

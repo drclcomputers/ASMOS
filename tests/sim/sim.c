@@ -1016,10 +1016,8 @@ int sim_main(int argc, char **argv) {
     error_set_gui_mode(true);
     for (int i = 0; i < app_registry_count; i++)
         os_install_app(app_registry[i].desc);
-    if (g_setup_mode) {
-        extern app_descriptor setup_app;
-        os_launch_app(&setup_app);
-    }
+    if (g_setup_mode)
+        appload_launch_setup(); /* (the .APP on the setup floppy) */
     mouse.x = SCREEN_WIDTH - 40;
     mouse.y = SCREEN_HEIGHT - 20;
     sim_frames(3);

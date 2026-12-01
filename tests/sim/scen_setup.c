@@ -363,7 +363,6 @@ int scen_setup(const char *name) {
         int fails = 0;
         char b[300];
         dir_entry_t de;
-        extern app_descriptor setup_app;
         extern bool g_setup_mode;
         T("started from the floppy: Setup", g_setup_mode);
         T("the floppy in", fs_find(SETUP_INF, &de) && fs_find(SETUP_ZIP, &de));
@@ -417,7 +416,7 @@ int scen_setup(const char *name) {
               ctl_value(FIND(CTL_CHECK, "World View")));
         sim_shot("ac_custom");
         {
-            control *tot = FIND(CTL_LABEL, "9 apps"),
+            control *tot = FIND(CTL_LABEL, "10 apps"),
                     *sud = FIND(CTL_CHECK, "Sudoku");
             snprintf(b, sizeof b, "    before: %s\n",
                      tot ? ctl_text(tot) : "-");
@@ -428,11 +427,11 @@ int scen_setup(const char *name) {
                      tot ? ctl_text(tot) : "-", ctl_value(sud));
             wr(1, b);
             T("ticking an app: the count and the KB go up",
-              tot && ctl_value(sud) && !strncmp(ctl_text(tot), "10 apps", 7));
+              tot && ctl_value(sud) && !strncmp(ctl_text(tot), "11 apps", 7));
             sim_click(sud->ax + 3, sud->ay + 3);
             sim_frames(2);
             T("... unticking: down again",
-              tot && !ctl_value(sud) && !strncmp(ctl_text(tot), "9 apps", 6));
+              tot && !ctl_value(sud) && !strncmp(ctl_text(tot), "10 apps", 7));
         }
         ctl_set_value(clock, 0);
         PRESS("Continue");
@@ -457,7 +456,7 @@ int scen_setup(const char *name) {
         sim_frames(2);
 
         /* 2: the games back, and Clock */
-        os_launch_app(&setup_app);
+        appload_launch_setup();
         sim_frames(3);
         w = wm_focused_window();
         PRESS("Continue");
@@ -486,7 +485,7 @@ int scen_setup(const char *name) {
         sim_frames(2);
 
         /* 3: no network: World View out, networking off */
-        os_launch_app(&setup_app);
+        appload_launch_setup();
         sim_frames(3);
         w = wm_focused_window();
         PRESS("Continue");

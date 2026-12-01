@@ -10,9 +10,14 @@
  * Packages must call through this table, not kernel symbols. Append members
  * only and update size rather than version. */
 
+#include "config/runtime_config.h"
+#include "drivers/ata.h"
+#include "drivers/fdd.h"
 #include "drivers/joystick.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
+#include "fs/fdformat.h"
+#include "fs/install.h"
 #include "lib/bmp.h"
 #include "lib/core.h"
 #include "lib/image.h"
@@ -261,6 +266,121 @@ typedef struct app_image_api {
                           int dh, int stride, const image_target_t *t);
 } app_image_api_t;
 
+typedef struct app_sys_api {
+    uint32_t size;
+
+    fat_vol_t *drives;               /* g_drives */
+    const char *const *drive_paths;  /* g_drive_paths */
+    uint32_t *fs_rev;                /* g_fs_rev */
+    const bool *setup_mode;          /* g_setup_mode */
+    os_config_t *cfg;                /* g_cfg */
+    const int *video_mode;           /* g_video_mode */
+    const fdd_format_t *fdd_formats; /* FDD_FORMATS */
+    const char *const *printer_types;
+    /* hard disks */
+    const ata_disk_t *(*ata_unit)(uint8_t unit);
+    int (*ata_unit_count)(void);
+    const char *(*ata_place_name)(const ata_disk_t *d);
+    bool (*ata_read_sectors)(uint8_t unit, uint32_t lba, uint8_t n, void *b);
+    bool (*ata_write_sectors)(uint8_t unit, uint32_t lba, uint8_t n,
+                              const void *b);
+    /* partitions and volumes */
+    int (*fs_list_partitions)(uint8_t unit, fs_part_t *out, int max);
+    bool (*fs_part_is_fat)(uint8_t type);
+    const char *(*fs_part_type_name)(uint8_t type);
+    bool (*fs_drive_mounted)(uint8_t d);
+    bool (*fs_mount_drive)(uint8_t d);
+    void (*fs_unmount)(uint8_t d);
+    void (*fs_unmount_unit)(uint8_t unit);
+    void (*fs_rescan_volumes)(void);
+    uint8_t (*fs_hd_drive)(int index);
+    uint8_t (*fs_hd_find)(uint8_t unit, uint32_t lba);
+    bool (*fs_hd_where)(uint8_t d, uint8_t *unit, uint32_t *lba,
+                        uint32_t *sectors);
+    bool (*fs_is_hd)(uint8_t d);
+    const char *(*fs_drive_label)(uint8_t d);
+    bool (*fs_get_usage_drive)(uint8_t d, uint32_t *total, uint32_t *used);
+    void (*fs_usage_invalidate)(uint8_t d);
+    void (*fs_disk_busy)(int src_unit, int dst_unit, uint8_t floppies);
+    void (*fs_volume_readonly)(uint8_t d);
+    bool (*fs_read_sector)(uint8_t d, uint32_t lba, void *buf);
+    bool (*fs_read_sectors)(uint8_t d, uint32_t lba, int n, void *buf);
+    bool (*fs_write_sector)(uint8_t d, uint32_t lba, const void *buf);
+    /* files */
+    bool (*fs_find)(const char *path, dir_entry_t *out);
+    bool (*fs_open)(const char *path, fat_file_t *f);
+    bool (*fs_create)(const char *path, fat_file_t *f);
+    int (*fs_read)(fat_file_t *f, void *buf, int len);
+    int (*fs_write)(fat_file_t *f, const void *buf, int len);
+    bool (*fs_close)(fat_file_t *f);
+    bool (*fs_delete)(const char *path);
+    bool (*fs_resolve_dir)(const char *path, uint8_t *d, uint16_t *cluster);
+    /* the FAT */
+    uint16_t (*fat_get)(uint8_t d, uint16_t c);
+    bool (*fat_set)(uint8_t d, uint16_t c, uint16_t v);
+    uint16_t (*fat_alloc)(uint8_t d);
+    void (*fat_free_chain)(uint8_t d, uint16_t c);
+    void (*fat_cache_drop)(uint8_t d);
+    uint32_t (*fat_cluster_to_lba)(uint8_t d, uint16_t c);
+    /* floppies */
+    bool (*fdd_is_present)(uint8_t u);
+    int (*fdd_drive_kind)(uint8_t u);
+    int (*fdd_drive_formats)(uint8_t u, int out[FDD_MAX_FORMATS]);
+    int (*fdd_media)(uint8_t u);
+    int (*fdd_detect)(uint8_t u);
+    uint32_t (*fdd_total_sectors)(uint8_t u);
+    bool (*fdd_write_protected)(uint8_t u);
+    bool (*fdd_read_sector)(uint8_t u, uint32_t lba, void *buf);
+    bool (*fdd_write_sector)(uint8_t u, uint32_t lba, const void *buf);
+    bool (*fdd_flush)(uint8_t u);
+    void (*fdd_set_media)(uint8_t u, int media);
+    void (*fdd_forget_media)(uint8_t u);
+    bool (*fdd_take_change)(uint8_t u);
+    bool (*fdd_format_track)(uint8_t u, uint8_t cyl, uint8_t head);
+    bool (*fdformat_begin)(fdformat_t *f, uint8_t d, int media,
+                           const char *label, bool quick);
+    int (*fdformat_step)(fdformat_t *f);
+
+    const char *(*inst_change_parts)(uint8_t d, const char *zip,
+                                     const inst_part_t *parts, int n,
+                                     const bool *want, inst_progress_fn cb,
+                                     void *user);
+    const char *(*inst_copy_files_parts)(uint8_t d, const char *kernel,
+                                         const char *zip,
+                                         const inst_part_t *parts, int n,
+                                         const bool *want, inst_progress_fn cb,
+                                         void *user);
+    const char *(*inst_erase)(uint8_t unit, inst_progress_fn cb, void *user);
+    const char *(*inst_erase_label)(uint8_t unit, const char *label,
+                                    inst_progress_fn cb, void *user);
+    const char *(*inst_format_volume)(uint8_t unit, uint32_t lba,
+                                      uint32_t sectors, const char *label,
+                                      inst_progress_fn cb, void *user);
+    bool (*inst_part_installed)(uint8_t d, const inst_part_t *p);
+    void (*inst_probe)(uint8_t unit, inst_disk_t *out);
+    void (*inst_probe_volume)(uint8_t unit, const fs_part_t *p,
+                              inst_disk_t *out);
+    bool (*inst_read_network)(uint8_t d);
+    int (*inst_read_parts)(const char *inf, inst_part_t *parts, int max);
+    const char *(*inst_write_boot_at)(uint8_t unit, uint32_t lba, int video);
+    const char *(*inst_write_network)(uint8_t d, bool on);
+    const char *(*inst_write_settings)(uint8_t d, const inst_settings_t *set);
+    const char *(*users_name_problem)(const char *name);
+    const char *(*users_write_first)(const char *root, const char *name,
+                                     const char *password);
+    /* the screen modes */
+    int (*video_mode_of)(int size, int colors);
+    bool (*video_mode_allowed)(int mode);
+    const char *(*video_mode_name)(int mode);
+    const char *(*video_mode_reason)(int mode);
+    /* the desktop, the machine */
+    void (*refresh_apps_menu)(void);
+    void (*desktop_fs_set_dirty)(void);
+    void (*present)(void); /* the screen drawn now */
+    void (*busy)(void);    /* still working: not "not responding" */
+    void (*restart)(void); /* the restart animation */
+} app_sys_api_t;
+
 typedef struct os_api {
     uint32_t version;
     uint32_t size;
@@ -350,6 +470,7 @@ typedef struct os_api {
     const struct app_image_api *image;
     void (*open_path)(const char *path);
     bool (*reveal_path)(const char *path);
+    const app_sys_api_t *sys;
 } os_api_t;
 
 /* api->list_dir / file_info */

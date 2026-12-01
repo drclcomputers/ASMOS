@@ -193,11 +193,11 @@ restart.`
        printer's kind and port, into the disk's ASMOS.CFG.
     7. **Ready to install.** This page says what will happen, and names the
        disk when it is going to be erased. Press **Install**.
-    8. **Installing.** The steps are: partition and format, boot code, then
-       KERNEL.SYS and the chosen apps, both from ASMOS.ZIP, then the
-       settings. A bar shows the
-       progress. Nearly all the time goes on reading the floppy: about
-       300 KB, around 10-15 seconds.
+    8. **Installing.** The steps are: partition and format, boot code,
+       KERNEL.SYS (the same file the floppy started from), the chosen apps
+       from ASMOS.ZIP, then the settings. A bar shows the progress. Nearly
+       all the time goes on reading the floppy: about 900 KB, around 25-35
+       seconds.
     9. **Done.** Take the floppy out (86Box: the floppy icon > Eject) and
        press **Restart**.
 5. The computer now starts from the hard disk: BIOS, MBR, VBR, stage 2,

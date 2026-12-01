@@ -13,5 +13,6 @@ and the floppy drives.
   gray: another kind of partition; white: unused.
 - boot marks the partition the BIOS starts.
 
-Refresh looks at the disks again, after a disk was formatted or copied
-somewhere else.
+Format..., Copy Disk... and ScanDisk... open those pages for the disk
+or volume picked. Refresh looks at the disks again, after a disk was
+formatted or copied somewhere else.

@@ -3,24 +3,11 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-#include "config/runtime_config.h"
-#include "config/video_cfg.h"
-#include "drivers/ata.h"
-#include "drivers/gpu.h"
+#include "extapps/shim_sys.h"
+
 #include "drivers/lpt.h"
-#include "fs/fs.h"
-#include "fs/install.h"
-#include "lib/graphics.h"
-#include "lib/io.h"
-#include "lib/string.h"
-#include "lib/time.h"
-#include "os/api.h"
-#include "os/os.h"
-#include "os/print.h"
-#include "os/users.h"
-#include "os/watchdog.h"
-#include "ui/desktop.h"
-#include "ui/menubar.h"
+
+#undef kb
 
 /* Setup: puts ASMOS on a hard disk, from the setup floppy, with the apps
  * the user picks (SETUP.INF: Minimal, Medium, Full, or each one), sound
@@ -69,21 +56,21 @@ typedef struct {
     int how;
     uint8_t unit;  /* the target's disk */
     uint32_t lba;  /* its volume */
-    uint8_t drive; /* that volume's drive */
+    uint8_t drive; /* that volume's drive (HDA..) */
     bool keep_files;
     int video;
     int step;
     const char *err;
     uint32_t last_draw;
     /* the apps */
-    bool change; /* adding and removing apps on this ASMOS */
+    bool change; /* adding and removing apps */
     control *mode_change;
     inst_part_t parts[INST_PARTS_MAX];
     int nparts;
     bool pick[INST_PARTS_MAX]; /* to be there afterwards */
     bool had[INST_PARTS_MAX];  /* ones that exist now */
     control *c_app[INST_PARTS_MAX];
-    bool net, media, games, picked; /* picked: Custom's ticks made */
+    bool net, media, games, picked;
     control *c_net, *c_media, *c_games;
     int size;
     control *c_size[4];
@@ -95,9 +82,6 @@ typedef struct {
     char uname[USER_NAME_MAX + 1], upw[32];
     control *c_uname, *c_upw, *c_upw2;
 } setup_t;
-
-app_descriptor setup_app;
-void desktop_refresh_apps_menu(void);
 
 #define W 296
 #define H 150
@@ -129,7 +113,7 @@ static bool source_ok(void) {
     return fs_find(SETUP_KERNEL, &de) && fs_find(SETUP_ZIP, &de);
 }
 
-/* HDA has an ASMOS: Setup may change its apps (from the floppy) */
+/* HDA has an ASMOS */
 static bool can_change(void) {
     if (!fs_drive_mounted(DRIVE_HDA) && !fs_mount_drive(DRIVE_HDA))
         return false;
@@ -157,7 +141,7 @@ static const char *kind_name(const inst_disk_t *d) {
 
 static uint32_t mb(uint32_t sectors) { return sectors / 2048; }
 
-static int s_modes[VIDEO_MODES], s_nmodes; /* the screen list's modes */
+static int s_modes[VIDEO_MODES], s_nmodes;
 
 /* the volume ASMOS runs from now (not on the setup floppy) */
 static bool running_from(const tgt_t *t) {
@@ -202,7 +186,6 @@ static bool group_ok(const setup_t *s, int k) {
     }
 }
 
-/* the apps in a group (", "-joined), for the questions */
 static void group_names(const setup_t *s, int group, char *out, int sz) {
     out[0] = 0;
     for (int k = 0; k < s->nparts; k++)
@@ -213,7 +196,7 @@ static void group_names(const setup_t *s, int group, char *out, int sz) {
         }
 }
 
-/* what was there: read once the target disk is known */
+/* what was there */
 static void read_had(setup_t *s) {
     s->nparts = inst_read_parts(SETUP_INF, s->parts, INST_PARTS_MAX);
     uint8_t d = target(s);
@@ -347,7 +330,7 @@ static void act(setup_t *s, int id) {
     read_answers(s);
     switch (id) {
     case 1: /* Exit */
-        os_quit_app_by_desc(&setup_app);
+        os_quit_app_by_desc(NULL);
         return;
     case 2: /* Back */
         go_page(s, back_of(s, s->page));
@@ -432,8 +415,7 @@ static void act(setup_t *s, int id) {
         go_page(s, P_WORK);
         return;
     case 5: /* Restart */
-        power_anim_run(true);
-        cpu_reset();
+        sys_restart();
         return;
     }
 }
@@ -517,7 +499,7 @@ static void find_targets(setup_t *s) {
             t->part = p[i];
             inst_probe_volume((uint8_t)u, &p[i], &t->d);
         }
-        tgt_t *t = &s->tgt[s->ntgt++];
+        tgt_t *t = &s->tgt[s->ntgt++]; /* the whole disk */
         memset(t, 0, sizeof(*t));
         t->unit = (uint8_t)u;
         t->part.drive = DRIVE_COUNT;
@@ -989,15 +971,10 @@ static void progress(void *user, int pct, const char *what) {
     if (now - s->last_draw < 150)
         return;
     s->last_draw = now;
-    int y0, y1;
-    int drawn = wm_compose(&g_menubar, &y0, &y1);
-    if (drawn == WM_FRAME_FULL)
-        blit();
-    else if (drawn == WM_FRAME_PART)
-        gpu_blit_rows(y0, y1);
+    sys_present();
 }
 
-/* the volume Setup installs on */
+/* the volume Setup installs on, after the disks changed: its drive */
 static bool find_drive(setup_t *s) {
     fs_rescan_volumes();
     s->drive = fs_hd_find(s->unit, s->lba);
@@ -1030,7 +1007,7 @@ static void work(setup_t *s) {
         s->err =
             inst_copy_files_parts(s->drive, SETUP_KERNEL, SETUP_ZIP, s->parts,
                                   s->nparts, s->pick, progress, s);
-        /* what was unticked goes */
+
         if (!s->err && s->keep_files)
             s->err = inst_change_parts(s->drive, SETUP_ZIP, s->parts, s->nparts,
                                        s->pick, NULL, NULL);
@@ -1094,10 +1071,4 @@ static void setup_init(void *state) {
     strlcpy(s->uname, "Admin", sizeof(s->uname));
 }
 
-app_descriptor setup_app = {
-    .name = "SETUP",
-    .state_size = sizeof(setup_t),
-    .init = setup_init,
-    .on_frame = setup_frame,
-    .single_instance = true,
-};
+APP_META("Setup", setup_t, true, 64, setup_init, setup_frame, NULL);

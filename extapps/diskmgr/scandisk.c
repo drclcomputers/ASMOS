@@ -3,12 +3,16 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-#include "fs/scandisk.h"
+#ifdef EXT_APP
+#include "extapps/shim_sys.h"
+#endif
 #include "drivers/fdd.h"
+#include "extapps/diskmgr/scandisk.h"
 #include "fs/fat_io.h"
 #include "lib/alloc.h"
 #include "lib/memory.h"
 #include "lib/string.h"
+#include "os/watchdog.h"
 
 enum { PH_FATS, PH_WALK, PH_LOST, PH_SURFACE, PH_DONE };
 
@@ -93,8 +97,6 @@ const char *sd_begin(scandisk_t *s, uint8_t drive, bool surface) {
 void sd_end(scandisk_t *s) { release(s); }
 
 // the check
-
-/* the FAT copies: sector by sector against the first */
 static bool step_fats(scandisk_t *s) {
     fat_vol_t *v = V(s);
     if (v->bpb.fat_count < 2 || s->pos >= v->bpb.sectors_per_fat)
@@ -102,7 +104,7 @@ static bool step_fats(scandisk_t *s) {
     uint8_t a[512], b[512];
     for (int k = 0; k < 8 && s->pos < v->bpb.sectors_per_fat; k++, s->pos++) {
         if (!fs_read_sector(s->drive, v->fat_lba + s->pos, a))
-            continue;
+            continue; /* (the surface scan finds it) */
         for (int c = 1; c < v->bpb.fat_count; c++) {
             uint32_t lba = v->fat_lba + c * v->bpb.sectors_per_fat + s->pos;
             if (!fs_read_sector(s->drive, lba, b) || memcmp(a, b, 512) != 0) {
@@ -140,7 +142,7 @@ static uint32_t check_chain(scandisk_t *s, const char *path, uint32_t lba,
     int kind = -1;
     bool shared = false;
     uint16_t at = 0, at_prev = 0;
-    while (1) {
+    for (;;) {
         if (!in_range(s, c)) {
             kind = SD_BAD_CHAIN, at = c, at_prev = prev;
             break;
@@ -236,7 +238,6 @@ static void push(scandisk_t *s, uint16_t cluster, uint32_t clusters,
     strncpy(d->path, path, sizeof(d->path) - 1);
 }
 
-/* one sector of the folder on top of the stack */
 static bool step_walk(scandisk_t *s) {
     if (s->depth == 0)
         return true;
@@ -339,6 +340,7 @@ static bool step_lost(scandisk_t *s) {
     return s->pos >= 3 * end;
 }
 
+/* every cluster read once */
 static bool step_surface(scandisk_t *s) {
     if (!s->surface)
         return true;
@@ -498,7 +500,6 @@ static bool fix_cross(scandisk_t *s, const sd_issue_t *i, const char **why) {
     return fs_write_sector(s->drive, i->ent_lba, sec);
 }
 
-/* the size against the clusters */
 static bool fix_size(scandisk_t *s, const sd_issue_t *i) {
     uint8_t sec[512];
     dir_entry_t *e;
@@ -542,7 +543,7 @@ static bool fix_size(scandisk_t *s, const sd_issue_t *i) {
     return true;
 }
 
-/* a lost chain: ended where the check found its end, then kept as
+/* a lost chain ended where the check found its end, then kept as
  * FILE0000.CHK (or freed) */
 static bool fix_lost(scandisk_t *s, const sd_issue_t *i, bool save, int *serial,
                      const char **why) {
@@ -593,7 +594,6 @@ static bool fix_lost(scandisk_t *s, const sd_issue_t *i, bool save, int *serial,
     return true;
 }
 
-/* the first FAT over the others */
 static bool fix_fats(scandisk_t *s) {
     fat_vol_t *v = V(s);
     uint8_t b[512];
@@ -613,6 +613,7 @@ const char *sd_fix(scandisk_t *s, bool save_lost) {
     bool failed = false;
     fs_volume_readonly(DRIVE_COUNT);
     fat_cache_drop(s->drive);
+
     static const uint8_t order[] = {SD_BAD_CHAIN,  SD_LOOP,       SD_CROSS,
                                     SD_SIZE_BIG,   SD_SIZE_SMALL, SD_LOST,
                                     SD_UNREADABLE, SD_FAT_COPIES};
@@ -622,6 +623,7 @@ const char *sd_fix(scandisk_t *s, bool save_lost) {
             const sd_issue_t *i = &s->issue[k];
             if (i->kind != order[o])
                 continue;
+            wd_busy();
             bool ok = true;
             switch (i->kind) {
             case SD_BAD_CHAIN:

@@ -20,8 +20,8 @@ The setup floppy (1.44 MB, FAT12) that installs ASMOS on a hard disk:
 
   sector 0      VBR, stage 2 after it (reserved sectors)
   /SYSTEM/KERNEL.SYS   the same kernel: booted from here it runs Setup
-  /SETUP/ASMOS.ZIP     what Setup puts on the hard disk: the kernel again,
-                       compressed (less floppy to read), and /APPS
+  /SETUP/ASMOS.ZIP     what Setup puts on the hard disk: /APPS and the
+                       other folders (the kernel: the plain one above)
   /SETUP/SETUP.INF     the apps Setup lets the user choose (from the
                        manifest's sizes and groups)
 
@@ -37,6 +37,7 @@ the machine and its video card can take).
 """
 
 import io
+import os
 import struct
 import sys
 import time
@@ -555,7 +556,7 @@ def build_hdd(out, mb, bootdir, kernel, files, video, fragment, heads=16):
     )
 
 
-def build_floppy(out, bootdir, kernel, files, video, fragment, parts=()):
+def build_floppy(out, bootdir, kernel, files, video, fragment, parts=(), setup=None):
     _, vbr, s2 = read_boot(bootdir)
     s2[4] = video
     reserved = 1 + len(s2) // 512
@@ -583,13 +584,14 @@ def build_floppy(out, bootdir, kernel, files, video, fragment, parts=()):
     v.put("SYSTEM/KERNEL.SYS", kernel, 0x01 | 0x02 | 0x04, fragment)
     z = io.BytesIO()
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        # the kernel again, compressed: Setup reads half as much floppy
-        # (the plain one above is what boots this floppy)
-        zf.writestr("SYSTEM/KERNEL.SYS", kernel)
+        # (not the kernel: Setup copies the plain one above, the one this
+        # floppy starts from; a second, compressed copy would cost 380 KB)
         for path, data in files:
             zf.writestr(path, data)
     v.put("SETUP/ASMOS.ZIP", z.getvalue())
     v.put("SETUP/SETUP.INF", setup_inf(parts))
+    if setup:  # Setup itself: an app the kernel starts from here
+        v.put("SETUP/SETUP.APP", setup)
     v.put("README.TXT", README.encode())
     v.finish()
     open(out, "wb").write(img)
@@ -609,6 +611,7 @@ and makes it bootable. Remove the floppy when it says, and restart.
   SYSTEM\\KERNEL.SYS   the ASMOS kernel (hidden)
   SETUP\\ASMOS.ZIP     the apps and folders Setup puts on the hard disk
   SETUP\\SETUP.INF     the apps you can choose (Minimal, Medium, Full)
+  SETUP\\SETUP.APP     Setup itself
 
 Booted from the hard disk with this floppy in, Setup also adds and
 removes apps.
@@ -654,7 +657,9 @@ def main():
             heads=int(opt("--heads", default="16")),
         )
     else:
-        build_floppy(out, bootdir, kernel, files, video, frag, parts)
+        setup = os.path.join(apps[1], "setup.APP") if apps else None
+        setup = open(setup, "rb").read() if setup and os.path.exists(setup) else None
+        build_floppy(out, bootdir, kernel, files, video, frag, parts, setup)
 
 
 if __name__ == "__main__":

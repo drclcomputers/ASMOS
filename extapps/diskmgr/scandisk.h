@@ -3,8 +3,8 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-#ifndef FS_SCANDISK_H
-#define FS_SCANDISK_H
+#ifndef DISKMGR_SCANDISK_H
+#define DISKMGR_SCANDISK_H
 
 /*
  * ScanDisk: checks a FAT12/16 volume, and (only when asked) fixes it.
@@ -46,15 +46,15 @@ enum {
 
 typedef struct {
     uint8_t kind;
-    bool dir;
-    bool in_use; /* SD_UNREADABLE */
-    char path[48];
-    uint32_t ent_lba;   /* directory entry */
+    bool dir;           /* (a folder's chain) */
+    bool in_use;        /* SD_UNREADABLE: a file has it */
+    char path[48];      /* the file or folder ("" for the volume) */
+    uint32_t ent_lba;   /* its directory entry: the sector, */
     uint16_t ent_index; /* and the entry in it */
     uint16_t first;     /* its first cluster */
     uint32_t size;
-    uint16_t at;
-    uint16_t prev;
+    uint16_t at;    /* the cluster the problem is at */
+    uint16_t prev;  /* the one before it in the chain */
     uint32_t count; /* clusters */
 } sd_issue_t;
 
@@ -65,7 +65,7 @@ typedef struct {
     uint16_t cluster; /* 0: the root */
     uint16_t cur;     /* the cluster being read */
     uint32_t sector;
-    uint32_t left; /* clusters remaining */
+    uint32_t left; /* its good clusters still to read */
     uint16_t idx;  /* the entry in the sector to look at next */
     char path[48];
 } sd_dir_t;
@@ -73,7 +73,7 @@ typedef struct {
 typedef struct {
     uint8_t drive;
     bool surface;
-
+    /* results */
     sd_issue_t issue[SD_MAX_ISSUES];
     int nissues, more;
     uint32_t files, dirs, used_clusters, lost_clusters, bad_clusters;
@@ -88,13 +88,12 @@ typedef struct {
     const char *err;
 } scandisk_t;
 
+/* the check */
 const char *sd_begin(scandisk_t *s, uint8_t drive, bool surface);
 int sd_step(scandisk_t *s);
-void sd_end(scandisk_t *s); /* (frees; the volume may be written again) */
-/* fix what the check found (synchronous). save_lost: as FILE0000.CHK,
- * else freed. */
+void sd_end(scandisk_t *s); /* (frees;  fix what the check found (synchronous).
+                               save_lost: as FILE0000.CHK, else freed. */
 const char *sd_fix(scandisk_t *s, bool save_lost);
-
 void sd_describe(const sd_issue_t *i, char *out, int sz);
 
 #endif

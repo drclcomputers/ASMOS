@@ -327,9 +327,9 @@ int scen_help(const char *name) {
           acc && acc->item_count == 8 && HAS(acc, "Calculator") &&
               HAS(acc, "TEditor") && HAS(acc, "ASMDraw") &&
               HAS(acc, "Picture Viewer") && HAS(acc, "Character Map"));
-        T("System Tools: HexView .APP + built-in shortcuts",
+        T("System Tools: HexView, Disk Manager .APPs + built-in shortcuts",
           sys && HAS(sys, "HexView") && HAS(sys, "Monitor") &&
-              HAS(sys, "ASMTerm") && HAS(sys, "Format Disk") &&
+              HAS(sys, "ASMTerm") && !HAS(sys, "Format Disk") &&
               HAS(sys, "Disk Manager") && !HAS(sys, "Print Queue") &&
               !HAS(sys, "Joystick") && !HAS(sys, "Mouse"));
         T("Games has Puzzle, Solitaire, Sudoku",

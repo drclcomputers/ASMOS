@@ -421,6 +421,7 @@ const char *inst_write_boot_at(uint8_t unit, uint32_t vol, int video_mode) {
 typedef struct {
     inst_progress_fn cb;
     void *user;
+    int base, span;
 } zprog_t;
 
 static void zip_progress(void *user, const char *name, uint32_t done,
@@ -429,8 +430,10 @@ static void zip_progress(void *user, const char *name, uint32_t done,
     (void)name;
     if (z->cb)
         z->cb(z->user,
-              30 + (int)(total ? (done / 16) * 70 / (total / 16 + 1) : 0),
-              "Copying the system and the apps");
+              z->base + (int)(total ? (done / 16) * (uint32_t)z->span /
+                                          (total / 16 + 1)
+                                    : 0),
+              "Copying the apps");
 }
 
 static zip_want_fn s_filter;
@@ -456,22 +459,8 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
     }
     const char *err = NULL;
 
-    if (zip) {
-        if (cb)
-            cb(user, 30, "Copying the system and the apps");
-        zprog_t z = {cb, user};
-        zip_stats_t st;
-        err = zip_extract_some(zip, root, replace, s_filter, s_filter_user,
-                               zip_progress, &z, &st);
-        if (err)
-            return err;
-        if (st.bad)
-            return "some files on the setup disk are damaged";
-    }
-
-    if (!fs_find(dst, &de)) {
-        if (!kernel)
-            return "there is no KERNEL.SYS on the setup disk";
+    int split = zip ? 70 : 100;
+    if (kernel && fs_find(kernel, &de)) {
         if (cb)
             cb(user, 30, "Copying the system");
         fat_file_t in, out;
@@ -491,7 +480,9 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
             }
             done += (uint32_t)n;
             if (cb)
-                cb(user, 30 + (int)(done / 1024 * 70 / (size / 1024 + 1)),
+                cb(user,
+                   30 + (int)(done / 1024 * (uint32_t)(split - 30) /
+                              (size / 1024 + 1)),
                    "Copying the system");
         }
         fs_close(&out);
@@ -503,6 +494,21 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
             return err;
         }
     }
+    if (zip) {
+        int base = fs_find(dst, &de) ? split : 30;
+        if (cb)
+            cb(user, base, "Copying the apps");
+        zprog_t z = {cb, user, base, 100 - base};
+        zip_stats_t st;
+        err = zip_extract_some(zip, root, replace, s_filter, s_filter_user,
+                               zip_progress, &z, &st);
+        if (err)
+            return err;
+        if (st.bad)
+            return "some files on the setup disk are damaged";
+    }
+    if (!fs_find(dst, &de))
+        return "there is no KERNEL.SYS on the setup disk";
     fs_set_attr(dst, ATTR_READ_ONLY | ATTR_HIDDEN | ATTR_SYSTEM);
 
     if (cb)
@@ -644,7 +650,7 @@ const char *inst_change_parts(uint8_t drive, const char *zip,
         return NULL;
     }
     parts_filter_t f = {parts, n, want, false};
-    zprog_t z = {cb, user};
+    zprog_t z = {cb, user, 30, 70};
     zip_stats_t st;
     if (cb)
         cb(user, 10, "Copying apps");

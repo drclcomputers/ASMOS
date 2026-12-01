@@ -562,9 +562,15 @@ static void menu_net_disconnect(void) {
     netconn_disconnect(NULL, desktop_fs_set_dirty);
 }
 
-extern app_descriptor fdformat_app;
-static void menu_format_disk(void) { os_launch_app(&fdformat_app); }
+static void menu_format_disk(void) {
+    if (!appload_run_named("Disk Manager", "format"))
+        dlg_message(NULL, "Format Disk",
+                    "Disk Manager is not installed: Setup can add it "
+                    "(System Tools).");
+}
 static void menu_help(void) { help_open_app("ASMOS"); }
+
+static void setup_launch_menu(void) { appload_launch_setup(); }
 
 // the Apps menu
 static menu *s_apps_menu;
@@ -840,6 +846,8 @@ void desktop_refresh_apps_menu(void) {
                 menu_add_item_ud(s_apps_menu,
                                  (char *)app_registry[i].menu_label,
                                  launch_app_ud, app_registry[i].desc);
+        if (g_setup_mode) /* (from the setup floppy, an .APP) */
+            menu_add_item(s_apps_menu, "Setup", setup_launch_menu);
         return;
     }
     find_groups();

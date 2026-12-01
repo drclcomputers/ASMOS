@@ -331,8 +331,7 @@ void kmain(void) {
     appload_scan_dir("/apps");
 
     if (g_setup_mode) {
-        extern app_descriptor setup_app;
-        os_launch_app(&setup_app);
+        appload_launch_setup();
     } else {
         users_init();
         if (users_needs_login())

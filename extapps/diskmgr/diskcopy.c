@@ -3,7 +3,12 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-#include "fs/diskcopy.h"
+/* (in the kernel's tests: the kernel's own; in the app: through
+ * extapps/shim_sys) */
+#ifdef EXT_APP
+#include "extapps/shim_sys.h"
+#endif
+#include "extapps/diskmgr/diskcopy.h"
 
 #include "config/runtime_config.h"
 #include "drivers/ata.h"
@@ -70,7 +75,6 @@ static int home_disk(void) {
     return u;
 }
 
-/* the sectors a floppy step takes */
 static uint32_t track_left(const diskcopy_t *c, uint32_t lba, uint32_t max) {
     uint32_t spt = FDD_FORMATS[c->media].spt;
     uint32_t n = spt - lba % spt;
@@ -92,7 +96,6 @@ static void release(diskcopy_t *c) {
     c->buf = c->chk = NULL;
 }
 
-/* the destination is ready for use again */
 static void settle(diskcopy_t *c) {
     unlock(c);
     if (c->dst.kind == DC_FLOPPY) {
@@ -161,7 +164,7 @@ const char *dc_begin(diskcopy_t *c) {
         c->total = de.file_size / 512;
     }
 
-    /* check whether it fits */
+    /* checks whether it fits in the destination */
     int home = home_disk();
     if (d->kind == DC_FLOPPY) {
         if (d->unit > 1 || !fdd_is_present(d->unit))
@@ -203,15 +206,16 @@ const char *dc_begin(diskcopy_t *c) {
             return "the image is on the floppy being written";
     }
 
+    /* the buffer: one drive for both, as much of the disk as memory holds */
     c->swaps =
         s->kind == DC_FLOPPY && d->kind == DC_FLOPPY && s->unit == d->unit;
     uint32_t cyl = c->media ? (uint32_t)FDD_FORMATS[c->media].spt *
                                   FDD_FORMATS[c->media].heads
                             : HD_SLICE;
     uint32_t want = c->swaps ? c->total : cyl > HD_SLICE ? cyl : HD_SLICE;
-    if (c->media)
+    if (c->media) /* whole cylinders */
         want = (want + cyl - 1) / cyl * cyl;
-    for (; want >= cyl; want = want / 2 / cyl * cyl) {
+    for (; want >= cyl; want = want * 3 / 4 / cyl * cyl) {
         c->buf = kmalloc(want * 512);
         if (c->buf || want == cyl)
             break;
@@ -271,7 +275,6 @@ static bool rd(diskcopy_t *c, const dc_end_t *e, uint32_t lba, uint32_t n,
     return fs_read(&c->f, out, (int)(n * 512)) == (int)(n * 512);
 }
 
-/* a floppy track written */
 static bool floppy_write(diskcopy_t *c, uint32_t lba, uint32_t n,
                          const uint8_t *from) {
     uint8_t u = c->dst.unit;
@@ -317,7 +320,6 @@ static int pct(const diskcopy_t *c) {
         part = c->len + (c->phase == DC_WRITE ? c->pos : 0);
     else if (c->phase == DC_VERIFY)
         part = 2 * c->len + c->pos;
-
     uint32_t done = c->at * steps + part, all = c->total * steps;
     uint32_t p = done / (all / 100 + 1);
     return p > 99 ? 99 : (int)p;

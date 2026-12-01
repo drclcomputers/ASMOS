@@ -3,8 +3,8 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-#ifndef FS_DISKCOPY_H
-#define FS_DISKCOPY_H
+#ifndef DISKMGR_DISKCOPY_H
+#define DISKMGR_DISKCOPY_H
 
 /*
  * Disk Copy: every sector of a disk, not its files, so a copy is exact (a
@@ -27,7 +27,7 @@ typedef enum { DC_FLOPPY, DC_DISK, DC_IMAGE } dc_kind_t;
 
 typedef struct {
     dc_kind_t kind;
-    uint8_t unit;          /* floppy drive or hard disk */
+    uint8_t unit;          /* floppy drive (0, 1) or hard disk (ata unit) */
     char path[FS_PATH_SZ]; /* an image file */
 } dc_end_t;
 
@@ -47,19 +47,20 @@ typedef struct {
 
     int phase;
     uint32_t total; /* sectors */
-    int media;
-    uint32_t done; /* sectors written and checked */
+    int media;      /* a floppy's FDD_MEDIA_ */
+    uint32_t done;  /* sectors written */
     uint8_t *buf, *chk;
     uint32_t cap;     /* the buffer, sectors */
-    uint32_t at, len; /* the piece in the buffer: its first sector, length */
+    uint32_t at, len; /* the piece in the buffer */
     uint32_t pos;     /* how far the piece is read / written / checked */
     bool swaps;       /* one floppy drive for both */
     fat_file_t f;
     bool f_open;
-    int formatted;
+    int formatted; /* destination tracks formatted on the way */
     const char *err;
 } diskcopy_t;
 
+/* checks and starts */
 const char *dc_begin(diskcopy_t *c);
 int dc_step(diskcopy_t *c);
 void dc_continue(diskcopy_t *c);

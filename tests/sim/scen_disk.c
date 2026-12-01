@@ -1,10 +1,10 @@
 /* Disk Manager's engines: ScanDisk (fs/scandisk.h) on a damaged volume,
  * read-only while it checks, fixes that leave every good file as it was,
  * and a power cut at each write of a fix; Disk Copy (fs/diskcopy.h) */
-#include "fs/diskcopy.h"
+#include "extapps/diskmgr/dm.h"
+#include "extapps/diskmgr/scandisk.h"
 #include "fs/fat_io.h"
 #include "fs/install.h"
-#include "fs/scandisk.h"
 #include "scen.h"
 #include "shell/cli.h"
 
@@ -508,9 +508,12 @@ static control *by_text(window *w, const char *t) {
             return c;
     return NULL;
 }
+/* by the mouse: an app's handler runs as the app (its heap) */
 static void click(control *c) {
-    if (c && c->handler)
-        c->handler(c, EV_CLICK);
+    if (c) {
+        sim_click(c->ax + 4, c->ay + 4);
+        sim_frames(1);
+    }
 }
 static void put32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16),
@@ -553,16 +556,11 @@ static int diskmgr(void) {
         fat_cache_drop(DRIVE_HDC);
     }
 
-    app_instance_t *app = sim_launch("DISKMGR");
+    app_instance_t *app = sim_launch("Disk Manager");
     sim_frames(5);
     window *w = wm_focused_window();
     T("Disk Manager opens", app && w && !strcmp(w->title, "Disk Manager"));
-    typedef struct {
-        window *win;
-        control *tabs;
-        control *list, *bar, *info, *b_copy, *b_scan;
-    } head_t;
-    head_t *h = app ? (head_t *)app->state : NULL;
+    dm_t *h = app ? (dm_t *)app->state : NULL;
     int rows = h ? list_count(h->list) : 0;
     snprintf(b, sizeof b, "    %d rows\n", rows);
     wr(1, b);
@@ -576,7 +574,7 @@ static int diskmgr(void) {
           strstr(list_get(h->list, 1), "primary master"));
     if (h) {
         list_set_sel(h->list, 4);
-        h->list->handler(h->list, EV_CHANGE);
+        h->list->handler(h->list, EV_CHANGE); /* (allocates nothing) */
     }
     sim_frames(3);
     sim_shot("diskmgr_disks");
@@ -618,22 +616,9 @@ static int diskmgr(void) {
     static char o[512];
     cli_execute_command("format fdd0 /q COPYME", o, sizeof o);
     make("/FDD0/X.TXT", 100, 3);
-    ctl_set_value(h->tabs, 1);
+    ctl_set_value(h->tabs, P_COPY);
     sim_frames(3);
-    typedef struct {
-        window *win;
-        control *tabs;
-        control *list, *bar, *info, *b_copy, *b_scan;
-        fs_part_t part[16];
-        int nparts;
-        uint8_t part_unit;
-        uint32_t rev;
-        control *from, *to, *verify, *cbar, *cmsg, *cgo;
-        dc_end_t ends[2 + 8 + 1];
-        int nends;
-        char src_img[FS_PATH_SZ], dst_img[FS_PATH_SZ];
-    } copy_t;
-    copy_t *cp = (copy_t *)app->state;
+    dm_t *cp = h;
     snprintf(b, sizeof b, "    nends %d, %s / %s\n", cp->nends,
              list_count(cp->from) ? list_get(cp->from, 0) : "-",
              list_count(cp->to) > 5 ? list_get(cp->to, 5) : "-");
@@ -658,6 +643,20 @@ static int diskmgr(void) {
                                     de.file_size == 1474560;
                             }));
     fs_delete("/HDA/COPY.IMG");
+
+    /* Action > Format Disk...: Disk Manager, on its Format page */
+    wm_close(w);
+    sim_frames(3);
+    T("Format Disk...: Disk Manager",
+      appload_run_named("Disk Manager", "format"));
+    sim_frames(3);
+    window *fw = wm_focused_window();
+    dm_t *fm = fw ? (dm_t *)fw->userdata : NULL;
+    T("... on the Format page, FDD0 first",
+      fm && !strcmp(fw->title, "Disk Manager") &&
+          ctl_value(fm->tabs) == P_FORMAT && fm->nids >= 1 &&
+          fm->ids[0] == DRIVE_FDD0);
+    sim_shot("diskmgr_format");
     return fails;
 }
 

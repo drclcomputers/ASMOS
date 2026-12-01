@@ -8,6 +8,7 @@
 #include "drivers/opl2.h"
 #include "drivers/speaker.h"
 #include "fonts/fonts.h"
+#include "fs/install.h"
 #include "lib/audio.h"
 #include "lib/cpu.h"
 #include "network/dns.h"
@@ -956,6 +957,8 @@ static void api_open_path(const char *path) {
         fo_open(NULL, path);
 }
 
+extern const app_sys_api_t g_app_sys;
+
 static const os_api_t s_api = {
     .version = OS_API_VERSION,
     .size = sizeof(os_api_t),
@@ -988,6 +991,7 @@ static const os_api_t s_api = {
     .image = &s_image,
     .open_path = api_open_path,
     .reveal_path = fo_reveal,
+    .sys = &g_app_sys,
     .file_read = api_file_read,
     .file_write = api_file_write,
     .snprintf = snprintf,
@@ -1557,7 +1561,25 @@ bool appload_find_named(const char *name, char *out, int sz) {
                 return true;
             }
         }
-    return find_in("/APPS", name, out, sz, 1);
+    if (find_in("/APPS", name, out, sz, 1))
+        return true;
+    /* Setup: on the setup floppy */
+    dir_entry_t de;
+    if (!strcasecmp(name, "Setup") && fs_find(SETUP_APP, &de)) {
+        snprintf(out, sz, "%s", SETUP_APP);
+        return true;
+    }
+    return false;
+}
+
+app_instance_t *appload_launch_setup(void) {
+    app_instance_t *a = appload_launch(SETUP_APP);
+    if (!a)
+        dlg_message(NULL, "Setup",
+                    appload_last_error()[0]
+                        ? appload_last_error()
+                        : "SETUP\\SETUP.APP is not on the setup floppy.");
+    return a;
 }
 
 bool appload_run_named(const char *name, const char *file) {

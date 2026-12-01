@@ -30,7 +30,6 @@ Multimedia/Audio Player.APP       | audioplayer   | full media
 Internet/World View.APP           | worldview     | full net
 
 System Tools/ASMTerm.LNK          | @ASMTerm
-System Tools/Disk Manager.LNK     | @Disk Manager
-System Tools/Format Disk.LNK      | @Format Disk
+System Tools/Disk Manager.APP     | diskmgr       | min
 System Tools/HexView.APP          | hexview       | full
 System Tools/Monitor.LNK          | @Monitor

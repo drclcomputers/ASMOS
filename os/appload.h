@@ -43,12 +43,12 @@
 #define ASMA_NAME_MAX 32
 #define ASMA_HEADER_V1 68
 #define ASMA_HEADER_V2 80
-#define ASMA_HEADER_NEEDS 84 /* v2 with the requirements */
+#define ASMA_HEADER_NEEDS 84
 
 typedef struct __attribute__((packed)) {
     uint8_t cpu; /* the least CPU family: 3, 4, 5 (0 any) */
     uint8_t zero;
-    uint16_t ram_64k; /* the least RAM, in 64 KB (0 any) */
+    uint16_t ram_64k; /* the least RAM, in 64 KB */
 } asma_needs_t;
 #define ASMA_NO_ENTRY 0xFFFFFFFFu
 
@@ -81,44 +81,32 @@ typedef struct {
     uint8_t *raw;
     uint8_t *code_base;
     uint32_t image_size;
-    uint32_t img_pages; /* image in the frame pool (0: in the kernel heap) */
+    uint32_t img_pages; /* image in the frame pool */
     app_descriptor desc;
     bool loaded;
     bool faulted;
     bool was_run;
     uint32_t file_size;
     uint16_t mod_date, mod_time;
-    char *path; /* the .APP's (allocated: kept only while it is loaded) */
+    char *path;
 } loaded_app_t;
 
-/* The .APP in /APPS (or one of its folders) whose header name is `name`
- * (any case): its path in out. */
 bool appload_find_named(const char *name, char *out, int sz);
-/* the .APP an app was loaded from (NULL: built into the kernel) */
 const char *appload_path_of(const app_descriptor *d);
-/* Run the app called `name` from /APPS; with `file`, ask it to open that
- * file (api->open_request). False if there is no such app. */
 bool appload_run_named(const char *name, const char *file);
 
-/* the apps' memory on the kernel heap (when the frame pool had no room):
- * their images and heaps, in bytes */
+app_instance_t *appload_launch_setup(void);
+
 uint32_t appload_kernel_heap_bytes(void);
 
-/* Load (or reuse / hot-reload if the file changed) and register. */
 app_descriptor *appload_load(const char *path);
 app_instance_t *appload_launch(const char *path);
-/* Refuses (returns false) if any instance is running. */
 bool appload_unload(app_descriptor *desc);
-/* Free images of dynamic apps whose instances have all exited. */
 void appload_gc(void);
-/* Load every *.APP in dir. Returns count loaded. */
 int appload_scan_dir(const char *dir_path);
-/* the app's name from a .APP header, without loading it */
 bool appload_peek_name(const char *path, char *out, int max);
 app_descriptor *appload_find(const char *name);
-/* Try path as-is, then common locations. */
 bool appload_try_open(const char *path_or_name);
-/* Last human-readable failure reason ("" if none). */
 const char *appload_last_error(void);
 
 #endif

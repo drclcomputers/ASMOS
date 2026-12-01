@@ -56,6 +56,7 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
 #define SETUP_KERNEL "/FDD0/SYSTEM/KERNEL.SYS"
 #define SETUP_ZIP "/FDD0/SETUP/ASMOS.ZIP"
 #define SETUP_INF "/FDD0/SETUP/SETUP.INF"
+#define SETUP_APP "/FDD0/SETUP/SETUP.APP"
 
 // the apps Setup lets the user choose (SETUP.INF, from extapps/MANIFEST)
 enum { PART_MIN, PART_MEDIUM, PART_FULL };
