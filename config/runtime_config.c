@@ -10,6 +10,7 @@
 #include "lib/memory.h"
 #include "lib/string.h"
 #include "os/os.h"
+#include "os/users.h"
 
 os_config_t g_cfg;
 
@@ -149,8 +150,9 @@ bool cfg_save(void) {
         char path[64];
         snprintf(path, sizeof(path), "%s/USER.CFG", fs_profile());
         ok = write_cfg(path, &g_cfg);
+
         os_config_t disk = g_cfg, m = g_cfg;
-        if (read_cfg(CFG_PATH, &disk))
+        if (users_current() > 0 && read_cfg(CFG_PATH, &disk))
             cfg_copy_user(&m, &disk);
         ok = write_cfg(CFG_PATH, &m) && ok;
     } else {

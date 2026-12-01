@@ -156,6 +156,7 @@ bool fs_drive_mounted(uint8_t drive_id);
 bool fs_cd_poll(void);
 /* a floppy taken out */
 bool fs_fdd_poll(uint8_t *lost);
+
 /* Profiles: "/DESKTOP" and "/PREFS" */
 void fs_set_profile(const char *dir);
 const char *fs_profile(void);

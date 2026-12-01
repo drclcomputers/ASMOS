@@ -6,6 +6,10 @@ and colours, mouse settings, volume, screen saver, the clock's look
 own settings. The screen, the network, the printer, sound on or off and
 how ASMOS starts are the computer's: the same for everyone.
 
+Each user's things are in their own folder, /USERS/<name>: DESKTOP,
+PREFS (the apps' settings), DOWNLOADS and USER.CFG (their settings). For
+the one logged on, /DESKTOP, /PREFS and /DOWNLOADS lead to theirs.
+
 Users opens from Settings > System > Users... .
 
 - Add...: a new user, with a password (or none) and whether they are an
@@ -33,4 +37,5 @@ A password only keeps others away from the login screen. Everything in
 ASMOS runs with full rights and FAT disks have no owners, so anyone with
 the computer can read the files: it is not security.
 
-Started in the text shell (Start in the GUI off), there is no login.
+Started in the text shell (Start in the GUI off), there is no login:
+/DESKTOP and the rest are the first user's.

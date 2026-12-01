@@ -1,0 +1,20 @@
+# Minesweeper
+
+Open every cell that has no mine in it. A number tells how many mines
+are in the 8 cells round it.
+
+- Left button: open a cell. The first one is never a mine; a 0 opens
+  the cells round it too.
+- Right button: a flag (a mine is there), then a ? (not sure, with
+  Marks on), then nothing.
+- Click a number whose flags are all round it: the other cells round it
+  open. A wrong flag there sets a mine off.
+- The face starts a new game (F2 too); the counters show the mines not
+  flagged yet and the seconds.
+- Keyboard: the arrows move a cursor, Space or Enter opens, F flags.
+
+Game picks the field: Beginner (9 x 9, 10 mines), Intermediate (16 x 16,
+40), Expert (30 x 16, 99) or Custom (9 to 30 wide, 9 to 24 high). On a
+small screen the cells are made smaller to fit.
+
+Best Times keeps the fastest game of each level, with a name.

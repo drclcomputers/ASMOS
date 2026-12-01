@@ -16,10 +16,9 @@
  *
  * /SYSTEM/USERS.INI, a line each: name|A|hash (A: an administrator, -:
  * not; hash: 8 hex digits, empty: no password). The first one is the
- * user made at install: their desktop and settings are /DESKTOP, /PREFS
- * and ASMOS.CFG. The others' are in /USERS/<name> (fs_set_profile makes
- * "/DESKTOP" and "/PREFS" lead there), with their USER.CFG. Everyone's
- * picture (optional): /USERS/<name>/PICTURE.BMP (a BMP, GIF or JPEG).
+ * user made at install. Everyone's things are in /USERS/<name>: DESKTOP,
+ * PREFS, DOWNLOADS, USER.CFG and PICTURE.BMP. ASMOS.CFG has the
+ * computer's settings and the first user's look (the login screen's).
  *
  * No USERS.INI (an older ASMOS): one administrator, "Admin", no password.
  */

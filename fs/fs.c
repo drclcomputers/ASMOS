@@ -1395,15 +1395,15 @@ void fs_set_profile(const char *dir) {
 }
 const char *fs_profile(void) { return s_profile; }
 
-/* "/DESKTOP..." and "/PREFS..." (or "/HDA/...") */
+/* "/DESKTOP...", "/PREFS...", "/DOWNLOADS..." (or "/HDA/...") */
 static const char *profile_map(const char *path, char *buf, int sz) {
-    static const char *const ALIAS[2] = {"DESKTOP", "PREFS"};
+    static const char *const ALIAS[3] = {"DESKTOP", "PREFS", "DOWNLOADS"};
     if (!s_profile[0] || !path || path[0] != '/')
         return path;
     const char *p = path + 1;
     if (!strncasecmp(p, "HDA", 3) && (p[3] == '/' || !p[3]))
         p += p[3] ? 4 : 3;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         int n = (int)strlen(ALIAS[i]);
         if (!strncasecmp(p, ALIAS[i], (size_t)n) && (p[n] == '/' || !p[n])) {
             snprintf(buf, (size_t)sz, "%s/%s%s", s_profile, ALIAS[i], p + n);

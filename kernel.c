@@ -309,6 +309,9 @@ void kmain(void) {
 
     boot_check_network();
 
+    if (!g_setup_mode)
+        users_init();
+
     if (!g_cfg.start_in_gui) {
         scheduler_init();
         cli_run();
@@ -333,7 +336,6 @@ void kmain(void) {
     if (g_setup_mode) {
         appload_launch_setup();
     } else {
-        users_init();
         if (users_needs_login())
             login_show(false);
         else

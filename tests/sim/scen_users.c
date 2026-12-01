@@ -89,16 +89,20 @@ static int users(void) {
     char b[300];
     dir_entry_t de;
 
-    /* an older ASMOS: no USERS.INI, one administrator, no questions */
+    /* no USERS.INI: one administrator, no questions */
     fs_delete(USERS_FILE);
     users_init();
     T("no USERS.INI: one user, Admin, an administrator",
       users_count() == 1 && !strcmp(users_get(0)->name, "Admin") &&
           users_get(0)->admin);
     T("... no login screen at start-up", !users_needs_login());
+    T("... /DESKTOP, /PREFS, /DOWNLOADS: his (no one logged on yet)",
+      !strcmp(fs_profile(), "/USERS/Admin") &&
+          fs_find("/USERS/Admin/DESKTOP", &de));
     users_log_on(0);
-    T("logged on: the real /DESKTOP and /PREFS",
-      users_current() == 0 && !fs_profile()[0] && users_is_admin());
+    T("logged on: /USERS/Admin, like everyone",
+      users_current() == 0 && !strcmp(fs_profile(), "/USERS/Admin") &&
+          users_is_admin());
 
     /* a second user, a password */
     g_cfg.wallpaper_main_color = RED;
@@ -189,12 +193,34 @@ static int users(void) {
         fs_close(&f);
     T("... a file on it is in his folder",
       fs_find("/USERS/Bob/DESKTOP/BOB.TXT", &de));
-    fs_set_profile("");
+    fs_set_profile("/USERS/Admin");
     T("... not on Admin's", !fs_find("/DESKTOP/BOB.TXT", &de));
     fs_set_profile("/USERS/Bob");
     app_prefs_set("UTEST", "k", "bob");
     T("... his app settings: /USERS/Bob/PREFS",
       fs_find("/USERS/Bob/PREFS/UTEST.INI", &de));
+    /* FileF's Desk: his desktop's folder */
+    sim_launch("FILEF");
+    sim_frames(3);
+    window *fw = wm_focused_window();
+    control *deskb = NULL, *pathc = NULL;
+    for (control *c = fw ? fw->controls : NULL; c; c = c->next) {
+        if (c->type == CTL_BUTTON && c->text && !strcmp(c->text, "Desk"))
+            deskb = c;
+        if (c->type == CTL_EDIT && !pathc)
+            pathc = c;
+    }
+    if (deskb) {
+        sim_click(deskb->ax + 4, deskb->ay + 4);
+        sim_frames(3);
+    }
+    snprintf(b, sizeof b, "    FileF at '%s'\n", pathc ? ctl_text(pathc) : "-");
+    wr(1, b);
+    T("FileF's Desk: /HDA/USERS/Bob/DESKTOP",
+      pathc && !strcasecmp(ctl_text(pathc), "/HDA/USERS/Bob/DESKTOP"));
+    if (fw)
+        wm_close(fw);
+    sim_frames(3);
 
     /* his settings: his USER.CFG; the computer's stay */
     g_cfg.wallpaper_main_color = GREEN;
@@ -302,9 +328,11 @@ static int users(void) {
     login_submit();
     sim_frames(2);
     login_settle();
-    T("Admin back (any case), his wallpaper, the real desktop",
+    T("Admin back (any case), his wallpaper, his folder",
       users_current() == 0 && g_cfg.wallpaper_main_color == RED &&
-          !fs_profile()[0] && users_is_admin());
+          !strcmp(fs_profile(), "/USERS/Admin") && users_is_admin());
+    T("... his settings in his USER.CFG too",
+      fs_find("/USERS/Admin/USER.CFG", &de));
 
     /* the clock: 12 hours, the date's order */
     time_full_t t = {2026, 11, 28, 14, 5, 9};

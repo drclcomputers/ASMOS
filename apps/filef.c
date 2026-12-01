@@ -822,11 +822,17 @@ static void ff_go_up(ff_inst_t *s) {
     ff_go_vroot(s);
 }
 
+static void desk_path(char *out, int sz) {
+    char sub[FS_PATH_SZ];
+    snprintf(sub, sizeof(sub), "%s/DESKTOP", fs_profile());
+    build_vpath(DRIVE_HDA, sub, out, sz);
+}
+
 static void ff_go_desktop(ff_inst_t *s) {
     char dp[FS_PATH_SZ];
     uint8_t drv;
     uint16_t cl;
-    build_vpath(DRIVE_HDA, "/DESKTOP", dp, sizeof(dp));
+    desk_path(dp, sizeof(dp));
     if (resolve_dir(dp, &drv, &cl))
         ff_navigate(s, cl, dp, drv);
     else
@@ -1749,8 +1755,8 @@ static void ff_on_frame(void *state) {
     }
     if (!s->at_vroot && desktop_fs_is_dirty()) {
         char dp[FS_PATH_SZ];
-        build_vpath(DRIVE_HDA, "/DESKTOP", dp, sizeof(dp));
-        if (strcmp(s->path, dp) == 0)
+        desk_path(dp, sizeof(dp));
+        if (strcasecmp(s->path, dp) == 0)
             ff_reload(s);
     }
     ff_sync(s);

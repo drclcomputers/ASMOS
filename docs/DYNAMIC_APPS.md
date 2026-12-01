@@ -159,9 +159,10 @@ out, sz)` and `format_date(&t, out, sz)` write them the way the user set
 in Settings > Clock: "14:05:09" or "2:05:09 PM", "28/11/2026", "11/28/2026"
 or "2026-11-28".
 
-With users (os/users.h), `/DESKTOP` and `/PREFS` are the logged-on user's:
-an app reading or writing there (its settings, `app_prefs_*`) gets that
-user's own, with nothing to change.
+With users (os/users.h), `/DESKTOP`, `/PREFS` and `/DOWNLOADS` are the
+logged-on user's (`/USERS/<name>/...`; before anyone logs on, the first
+user's): an app reading or writing there (its settings, `app_prefs_*`)
+gets that user's own, with nothing to change.
 
 ## API size 9: the screen's colours
 

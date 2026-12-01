@@ -382,7 +382,167 @@ static int monspeed(void) {
     return fails;
 }
 
+/* Minesweeper: the first click safe, a 0 opening a patch, flags and
+ * marks, a number opening round it, a win (all mines flagged, a best time
+ * and its name), a loss, Expert on a small screen */
+typedef struct { /* the start of its state */
+    window *win;
+    control *view;
+    int level, cols, rows, mines;
+    int cs, bx, by;
+    uint8_t cell[30 * 24];
+    bool started, over, won;
+    int opened, flags, exploded;
+} ms_head_t;
+#define M_COUNT 0x0F
+#define M_MINE 0x10
+#define M_OPEN 0x20
+#define M_FLAG 0x40
+#define M_MARK 0x80
+
+static ms_head_t *s_ms;
+
+static void cell_xy(int i, int *x, int *y) {
+    *x = s_ms->view->ax + s_ms->bx + (i % s_ms->cols) * s_ms->cs + s_ms->cs / 2;
+    *y = s_ms->view->ay + s_ms->by + (i / s_ms->cols) * s_ms->cs + s_ms->cs / 2;
+}
+static void lclick(int i) {
+    int x, y;
+    cell_xy(i, &x, &y);
+    sim_click(x, y);
+    sim_frames(1);
+}
+static void rclick(int i) {
+    int x, y;
+    cell_xy(i, &x, &y);
+    sim_rclick(x, y);
+    sim_frames(1);
+}
+static int count_mines(void) {
+    int n = 0;
+    for (int i = 0; i < s_ms->cols * s_ms->rows; i++)
+        n += (s_ms->cell[i] & M_MINE) != 0;
+    return n;
+}
+
+static int mines(void) {
+    int fails = 0;
+    char b[200];
+    sim_launch("Minesweeper");
+    sim_frames(4);
+    window *w = wm_focused_window();
+    s_ms = w ? (ms_head_t *)w->userdata : NULL;
+    T("Minesweeper: Beginner, 9 x 9, 10 mines",
+      s_ms && !strcmp(w->title, "Minesweeper") && s_ms->cols == 9 &&
+          s_ms->rows == 9 && s_ms->mines == 10 && !s_ms->started);
+    sim_shot("mines_new");
+    int mid = 4 * 9 + 4;
+    lclick(mid);
+    snprintf(b, sizeof b, "    opened %d\n", s_ms->opened);
+    wr(1, b);
+    T("the first click: never a mine; it and round it open a patch",
+      s_ms->started && !s_ms->over && !(s_ms->cell[mid] & M_MINE) &&
+          (s_ms->cell[mid] & M_COUNT) == 0 && s_ms->opened >= 9);
+    T("... 10 mines laid", count_mines() == 10);
+    /* the counts: each the mines round it */
+    bool counts = true;
+    for (int i = 0; i < 81; i++) {
+        int x = i % 9, y = i / 9, n = 0;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if ((dx || dy) && x + dx >= 0 && x + dx < 9 && y + dy >= 0 &&
+                    y + dy < 9)
+                    n += (s_ms->cell[(y + dy) * 9 + x + dx] & M_MINE) != 0;
+        counts &= (s_ms->cell[i] & M_COUNT) == n;
+    }
+    T("... every number right", counts);
+    /* a mine: flag, ?, nothing */
+    int mine = -1;
+    for (int i = 0; i < 81 && mine < 0; i++)
+        if ((s_ms->cell[i] & M_MINE))
+            mine = i;
+    rclick(mine);
+    T("right button: a flag", (s_ms->cell[mine] & M_FLAG) && s_ms->flags == 1);
+    rclick(mine);
+    T("... again: a ?", (s_ms->cell[mine] & M_MARK) && s_ms->flags == 0);
+    rclick(mine);
+    T("... again: nothing", !(s_ms->cell[mine] & (M_MARK | M_FLAG)));
+    lclick(mine);
+    T("a mine clicked: the game is lost, it shows",
+      s_ms->over && !s_ms->won && s_ms->exploded == mine);
+    sim_shot("mines_lost");
+    lclick(mid);
+    T("... nothing more opens", s_ms->exploded == mine);
+    sim_key(0x3C); /* F2 */
+    sim_frames(2);
+    T("F2: a new game", !s_ms->started && !s_ms->over && s_ms->opened == 0);
+
+    /* a win: every safe cell, a number's surround too */
+    lclick(mid);
+    int chorded = 0;
+    for (int i = 0; i < 81 && !chorded; i++) {
+        /* a number with all its mines flagged: click it */
+        if (!(s_ms->cell[i] & M_OPEN) || !(s_ms->cell[i] & M_COUNT))
+            continue;
+        int x = i % 9, y = i / 9, nb[8], k = 0, closed = 0;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if ((dx || dy) && x + dx >= 0 && x + dx < 9 && y + dy >= 0 &&
+                    y + dy < 9)
+                    nb[k++] = (y + dy) * 9 + x + dx;
+        for (int j = 0; j < k; j++)
+            closed += !(s_ms->cell[nb[j]] & (M_OPEN | M_MINE));
+        if (!closed)
+            continue;
+        for (int j = 0; j < k; j++)
+            if ((s_ms->cell[nb[j]] & M_MINE) && !(s_ms->cell[nb[j]] & M_FLAG))
+                rclick(nb[j]);
+        int before = s_ms->opened;
+        lclick(i);
+        chorded = s_ms->opened > before;
+    }
+    T("a number, its flags all round it: the rest round it opens",
+      chorded && !s_ms->over);
+    for (int i = 0; i < 81 && !s_ms->over; i++)
+        if (!(s_ms->cell[i] & (M_MINE | M_OPEN)))
+            lclick(i);
+    sim_frames(3);
+    T("every safe cell open: won, every mine flagged",
+      s_ms->won && s_ms->flags == 10);
+    window *d = wm_focused_window();
+    T("... the fastest time: asks the name", d && d != w);
+    sim_type("Ann");
+    sim_key(0x1C);
+    sim_frames(3);
+    char nm[16] = "";
+    T("... kept, with the time",
+      app_prefs_get("Minesweeper", "n0", nm, sizeof nm) && !strcmp(nm, "Ann") &&
+          app_prefs_get_int("Minesweeper", "t0", 999) < 999);
+    sim_shot("mines_won");
+
+    /* Expert: on this screen too */
+    for (int m = 0; m < w->win_menu_count; m++)
+        for (int i = 0; i < w->win_menus[m].item_count; i++)
+            if (w->win_menus[m].items[i].label &&
+                strstr(w->win_menus[m].items[i].label, "Expert"))
+                menu_item_run(&w->win_menus[m].items[i]);
+    sim_frames(3);
+    snprintf(b, sizeof b, "    expert: cells %d px, window %dx%d at %d,%d\n",
+             s_ms->cs, w->w, w->h, w->x, w->y);
+    wr(1, b);
+    T("Expert: 30 x 16, 99 mines, on the screen",
+      s_ms->cols == 30 && s_ms->rows == 16 && s_ms->mines == 99 && w->x >= 0 &&
+          w->x + w->w <= SCREEN_WIDTH && w->y + w->h <= SCREEN_HEIGHT);
+    lclick(8 * 30 + 15);
+    T("... the first click safe there too", s_ms->started && !s_ms->over);
+    sim_shot("mines_expert");
+    T("remembered", app_prefs_get_int("Minesweeper", "level", -1) == 2);
+    return fails;
+}
+
 int scen_calc(const char *name) {
+    if (!strcmp(name, "mines"))
+        return mines();
     if (!strcmp(name, "monspeed"))
         return monspeed();
     if (!strcmp(name, "wallpaper"))

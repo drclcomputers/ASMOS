@@ -133,12 +133,23 @@ static bool make_profile(int i) {
     return fs_find(p, &de) || fs_mkdir(p);
 }
 
+/* /DESKTOP, /PREFS, /DOWNLOADS: whose they are now (/USERS/<name>/...) */
+static void use_profile(int i) {
+    char p[FS_PATH_SZ];
+    make_profile(i);
+    profile_dir(i, p, sizeof(p));
+    fs_set_profile(p);
+}
+
 // asking
 void users_init(void) {
     defaults();
     if (!read_file(USERS_FILE))
         defaults();
     s_me = -1;
+    if (g_setup_mode)
+        return;
+    use_profile(0);
 }
 
 int users_count(void) { return s_count; }
@@ -174,24 +185,20 @@ void users_log_on(int i) {
     if (i < 0 || i >= s_count)
         return;
     s_me = i;
+    use_profile(i);
+
     char p[FS_PATH_SZ];
-    if (i == 0) {
-        fs_set_profile("");
-        cfg_load_user(NULL);
-    } else {
-        make_profile(i);
-        profile_dir(i, p, sizeof(p));
-        fs_set_profile(p);
-        strlcat(p, "/USER.CFG", sizeof(p));
-        cfg_load_user(p);
-    }
+    profile_dir(i, p, sizeof(p));
+    strlcat(p, "/USER.CFG", sizeof(p));
+    dir_entry_t de;
+    cfg_load_user(i == 0 && !fs_find(p, &de) ? NULL : p);
     if (g_users_changed)
         g_users_changed();
 }
 
 void users_log_off(void) {
     s_me = -1;
-    fs_set_profile("");
+    use_profile(0);
     cfg_load_user(NULL);
 }
 
@@ -285,11 +292,8 @@ const char *users_rename(int i, const char *name) {
         s_users[i] = was;
         return "Could not write to the disk.";
     }
-    if (i == s_me && i > 0) {
-        char p[FS_PATH_SZ];
-        profile_dir(i, p, sizeof(p));
-        fs_set_profile(p);
-    }
+    if (i == s_me || (s_me < 0 && i == 0))
+        use_profile(i);
     return NULL;
 }
 

@@ -87,6 +87,8 @@ int scen_fs(const char *name) {
         sim_shot("ab1");
         sim_move(am->bar_x + 120, MENUBAR_H + pz * 10 + 4);
         sim_frames(1);
+        sim_move(am->bar_x + 120, MENUBAR_H + (pz + 1) * 10 + 4);
+        sim_frames(1);
         mouse.left = true;
         sim_frame();
         mouse.left = false;

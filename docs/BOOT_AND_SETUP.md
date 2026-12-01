@@ -185,8 +185,8 @@ restart.`
        free), pictures and sound (Picture Viewer, Audio Player), games.
     5. **How much of ASMOS?** Minimal (the built-in apps, Clock,
        Calculator), Medium (and Calendar, ASMDraw, ClipView, Picture
-       Viewer, Puzzle), Full (every app), Custom (a tick for each app):
-       each within the answers on page 4. The sizes come from SETUP.INF
+       Viewer, Puzzle, Minesweeper), Full (every app), Custom (a tick
+       for each app): each within the answers on page 4. The sizes come from SETUP.INF
        (extapps/MANIFEST's third column). On a disk that has ASMOS, Custom
        starts with the apps it has.
     6. **Sound and printer:** sound on or off, the start-up chime, the
