@@ -15,7 +15,7 @@
 #define BPR (s->bpr) /* 16 bytes per row when the view is wide, else 8 */
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *view, *vsb, *status;
     uint8_t *data;
     int len, top, sel, rows_vis, bpr;

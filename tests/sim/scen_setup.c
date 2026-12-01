@@ -252,8 +252,16 @@ int scen_setup(const char *name) {
         sim_shot("su4");
         T("finished", BTN("Restart") != NULL);
         int u = !strcmp(name, "setup2") ? 1 : 0;
-        uint8_t drv = u ? DRIVE_HDB : DRIVE_HDA;
-        const char *root = u ? "/HDB" : "/HDA";
+        /* the volume on that disk now (setup2: the first disk is blank, so
+         * the second's is HDA) */
+        fs_part_t pp[4];
+        uint8_t drv = DRIVE_HDA;
+        if (fs_list_partitions((uint8_t)u, pp, 4) > 0 &&
+            pp[0].drive < DRIVE_COUNT)
+            drv = pp[0].drive;
+        const char *root = g_drive_paths[drv];
+        snprintf(b, sizeof b, "    installed on disk %d: %s\n", u + 1, root);
+        wr(1, b);
         char p[64];
         dir_entry_t de;
         T("mounted", fs_drive_mounted(drv));

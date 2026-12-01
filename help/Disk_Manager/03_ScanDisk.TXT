@@ -1,0 +1,26 @@
+# ScanDisk
+
+ScanDisk checks a volume (a hard disk volume or a floppy). Checking only
+reads: nothing is written until you choose Fix.
+
+It looks for:
+- FAT copies that are not the same.
+- Broken chains: a file whose clusters lead out of the volume, to a free
+  cluster, or round in a loop.
+- Cross-linked files: two files sharing clusters.
+- Sizes that don't match the clusters a file has.
+- Lost clusters: in use, but no file has them.
+- Surface scan: clusters that can't be read (slow: it reads them all).
+
+Fix repairs them in a safe order:
+- A cross-linked file gets its own copies of the shared clusters.
+- A broken chain is cut after its last good cluster.
+- Lost clusters are saved as FILE0000.CHK... in the root folder (or
+  freed, if you choose Free).
+- An unreadable free cluster is marked bad so nothing uses it. Data in
+  an unreadable cluster of a file can't be got back.
+- The first FAT is copied over the others last.
+
+Then the volume is checked again. While ScanDisk checks, other apps
+can't write to the volume. There is no defragmenter: moving every file
+around is too risky for old disks.

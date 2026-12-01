@@ -46,8 +46,6 @@ static void append(char *buf, size_t max, const char *text) {
         strcpy(buf + cl, text);
 }
 
-/* One argument: "in quotes" (may hold spaces) or up to the next space.
- * Gives where the next one starts. */
 static const char *next_arg(const char *p, char *out, int sz) {
     while (*p == ' ')
         p++;
@@ -74,7 +72,6 @@ static const char *next_arg(const char *p, char *out, int sz) {
     return p;
 }
 
-/* the whole rest as one path; quotes optional: cd My Documents works too */
 static const char *whole_path(const char *in, char *buf, int sz) {
     if (!in)
         in = "";
@@ -92,7 +89,6 @@ static const char *whole_path(const char *in, char *buf, int sz) {
     return buf;
 }
 
-/* help: a short index; "help <topic>" for each group */
 typedef struct {
     const char *name, *title, *text;
 } help_topic_t;
@@ -100,7 +96,7 @@ typedef struct {
 static const help_topic_t HELP[] = {
     {"files", "Files and folders",
      "  pwd              Working directory\n"
-     "  cd <dir>         Change directory (/HDA, /HDB, /FDD0...)\n"
+     "  cd <dir>         Change directory (/HDA../HDH, /FDD0...)\n"
      "  ls [dir]         List a directory\n"
      "  mkdir <d>        Create a directory\n"
      "  rmdir <d>        Remove an empty directory\n"
@@ -112,7 +108,7 @@ static const help_topic_t HELP[] = {
      "  mv <src> <dst>   Move or rename\n"
      "  rm [-r] <f>      Delete a file or directory\n"
      "  format fdd0 [720|1440] [/q] [label]  Format a floppy\n"
-     "  sys hda|hdb      Make a hard disk start ASMOS: boot code and\n"
+     "  sys hda..hdh     Make a volume start ASMOS: boot code and\n"
      "                   SYSTEM\\KERNEL.SYS (files kept). Setup: new disks\n"
      "Names: up to 63 characters, spaces allowed. Quote them\n"
      "where two names follow: cp \"My File.txt\" \"Copy.txt\"\n"},
@@ -270,7 +266,6 @@ void cmd_ls(const char *arg, char *out, size_t max) {
 }
 
 // find
-
 typedef struct {
     char *out;
     size_t max;
@@ -285,7 +280,7 @@ static bool find_line(const char *path, bool is_dir, uint32_t size, void *u) {
     else
         snprintf(line, sizeof(line), "  %s (%ub)\n", path, size);
     if (strlen(f->out) + strlen(line) + 40 >= f->max)
-        return false; /* output full */
+        return false;
     append(f->out, f->max, line);
     f->shown++;
     return true;
@@ -343,9 +338,6 @@ void cmd_cat(const char *arg, char *out, size_t max) {
     append(out, max, "\n\n");
 }
 
-/* a name about to be made: what it may be made of (fs_validate_name);
- * false, with why in out, if not. One already there is left to the
- * command (it replaces it, or says it can't). */
 static bool new_name_ok(const char *path, char *out, size_t max) {
     dir_entry_t e;
     if (fs_find(path, &e))
@@ -377,8 +369,7 @@ void cmd_write(const char *args, char *out, size_t max) {
         return;
     fs_file_t file;
     dir_entry_t entry;
-    /* Replace, don't overwrite in place: file_size never shrinks, so a
-     * shorter write used to leave the old content's tail behind. */
+
     if (fs_find(fn, &entry) && !fs_delete(fn)) {
         append(out, max, "Error: cannot replace\n\n");
         return;
@@ -572,7 +563,7 @@ void cmd_df(char *out, size_t max) {
 
 void cmd_mem(char *out, size_t max) {
     char buf[128];
-    meminfo_t mi; /* (os/meminfo.h) */
+    meminfo_t mi;
     meminfo(&mi);
     sprintf(buf,
             "RAM %u KB: system %u (kernel %u, heap %u), screen %u, apps %u,\n"
@@ -610,7 +601,6 @@ void cmd_echo(const char *text, char *out, size_t max) {
 }
 
 // date, time, cal
-
 static void show_now(char *out, size_t max) {
     time_full_t t = time_rtc_local();
     int wd = time_weekday((int)t.year, t.month, t.day);
@@ -622,7 +612,7 @@ static void show_now(char *out, size_t max) {
     append(out, max, b);
 }
 
-/* reads up to `n` digits; returns the number, -1 if none */
+/* reads up to `n` digits */
 static int read_num(const char **p, int n) {
     int v = 0, k = 0;
     while (k < n && **p >= '0' && **p <= '9') {
@@ -779,11 +769,11 @@ void cmd_cal(const char *args, char *out, size_t max) {
         pos += snprintf(line + pos, sizeof(line) - pos, "   ");
     for (int d = 1; d <= days; d++) {
         bool today = y == (int)now.year && m == now.month && d == now.day;
-        /* today in brackets-less form: a '*' after the number */
+
         pos += snprintf(line + pos, sizeof(line) - pos, today ? "%2d*" : "%2d ",
                         d);
         if (++col == 7 || d == days) {
-            line[pos - 1] = '\n'; /* the last column's space */
+            line[pos - 1] = '\n';
             line[pos] = 0;
             append(out, max, line);
             col = 0;
@@ -841,7 +831,7 @@ void cmd_lpt(char *out, size_t max) {
         }
 }
 
-/* joy [detect] : the game port's stick, read now */
+/* joy [detect] */
 void cmd_joy(const char *args, char *out, size_t max) {
     char buf[128];
     if (!strcmp(args, "detect"))
@@ -868,7 +858,7 @@ void cmd_joy(const char *args, char *out, size_t max) {
     append(out, max, buf);
 }
 
-/* print <file> [1|2|3] : text file to a parallel port */
+/* print <file> [1|2|3] */
 void cmd_print(const char *args, char *out, size_t max) {
     char path[FS_PATH_SZ], buf[128];
     int port = 0;
@@ -898,7 +888,7 @@ void cmd_print(const char *args, char *out, size_t max) {
     }
     int got = fs_read(&f, text, (int)size);
     fs_close(&f);
-    /* through the queue: it prints in the background */
+
     uint8_t keep = g_cfg.printer_port;
     g_cfg.printer_port = (uint8_t)port;
     const char *nm = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
@@ -913,53 +903,59 @@ void cmd_print(const char *args, char *out, size_t max) {
     append(out, max, buf);
 }
 
-/* SYS HDA|HDB installs ASMOS boot code and SYSTEM\KERNEL.SYS while preserving
- * the partition table, BPB, and existing files. Setup handles new/erased disks.
- */
+/* SYS HDA..HDH installs ASMOS boot code and SYSTEM\KERNEL.SYS on that volume */
 void cmd_sys(const char *args, char *out, size_t max) {
     char a[16];
     snprintf(a, sizeof(a), "%s", args ? args : "");
     for (char *p = a; *p; p++)
-        if (*p >= 'A' && *p <= 'Z')
-            *p = (char)(*p + 32);
-    int unit = !strcmp(a, "hda") || !strcmp(a, "c:")   ? 0
-               : !strcmp(a, "hdb") || !strcmp(a, "d:") ? 1
-                                                       : -1;
-    if (unit < 0) {
+        if (*p >= 'a' && *p <= 'z')
+            *p = (char)(*p - 32);
+    uint8_t drive = DRIVE_COUNT;
+    for (int i = 0; i < HD_VOLUMES; i++)
+        if (!strcmp(a, g_drive_paths[fs_hd_drive(i)] + 1))
+            drive = fs_hd_drive(i);
+    uint8_t unit;
+    uint32_t lba, len;
+    if (drive == DRIVE_COUNT || !fs_hd_where(drive, &unit, &lba, &len)) {
         append(out, max,
-               "Usage: sys hda|hdb\n  Makes that hard disk start ASMOS: the "
-               "boot code and\n  SYSTEM\\KERNEL.SYS. Its files stay. For a new "
-               "disk, use Setup.\n\n");
+               drive == DRIVE_COUNT
+                   ? "Usage: sys hda..hdh\n  Makes that volume start ASMOS: "
+                     "the boot code and\n  SYSTEM\\KERNEL.SYS. Its files "
+                     "stay. For a new disk, use Setup.\n\n"
+                   : "sys: there is no such volume\n\n");
         return;
     }
+    const char *name = g_drive_paths[drive] + 1;
+    fs_part_t p[16];
+    int np = fs_list_partitions(unit, p, 16), k = 0;
+    while (k < np && p[k].lba != lba)
+        k++;
     inst_disk_t d;
-    inst_probe((uint8_t)unit, &d);
+    if (k < np)
+        inst_probe_volume(unit, &p[k], &d);
     char b[160];
-    if (!d.can_keep) {
+    if (k >= np || !d.can_keep) {
         snprintf(b, sizeof(b), "sys: can't: %s\n\n",
-                 d.why_not ? d.why_not : "no FAT16 volume");
+                 k < np && d.why_not ? d.why_not : "no FAT16 volume");
         append(out, max, b);
         return;
     }
-    const char *err = inst_write_boot((uint8_t)unit, -1);
-    if (!err && !fs_drive_mounted((uint8_t)unit) &&
-        !fs_mount_drive((uint8_t)unit))
+    const char *err = inst_write_boot_at(unit, lba, -1);
+    if (!err && !fs_drive_mounted(drive) && !fs_mount_drive(drive))
         err = "the volume does not mount";
-    /* the kernel: this system's, or the setup floppy's */
+
     const char *src = NULL;
     dir_entry_t de;
     if (!err) {
-        if (unit != DRIVE_HDA && fs_find("/HDA/SYSTEM/KERNEL.SYS", &de))
+        if (drive != DRIVE_HDA && fs_find("/HDA/SYSTEM/KERNEL.SYS", &de))
             src = "/HDA/SYSTEM/KERNEL.SYS";
-        else if (unit != DRIVE_HDB && fs_find("/HDB/SYSTEM/KERNEL.SYS", &de) &&
-                 g_setup_mode)
-            src = "/HDB/SYSTEM/KERNEL.SYS";
         else if (fs_find(SETUP_KERNEL, &de))
             src = SETUP_KERNEL;
         char own[32];
-        snprintf(own, sizeof(own), "%s/SYSTEM/KERNEL.SYS", g_drive_paths[unit]);
+        snprintf(own, sizeof(own), "%s/SYSTEM/KERNEL.SYS",
+                 g_drive_paths[drive]);
         if (src)
-            err = inst_copy_files((uint8_t)unit, src, NULL, true, NULL, NULL);
+            err = inst_copy_files(drive, src, NULL, true, NULL, NULL);
         else if (!fs_find(own, &de))
             err = "no KERNEL.SYS to copy (put the setup floppy in FDD0)";
     }
@@ -970,14 +966,13 @@ void cmd_sys(const char *args, char *out, size_t max) {
     }
     if (src)
         snprintf(b, sizeof(b), "%s now starts ASMOS (kernel from %s).\n\n",
-                 unit ? "HDB" : "HDA", src);
+                 name, src);
     else
-        snprintf(b, sizeof(b), "%s now starts ASMOS.\n\n",
-                 unit ? "HDB" : "HDA");
+        snprintf(b, sizeof(b), "%s now starts ASMOS.\n\n", name);
     append(out, max, b);
 }
 
-/* format fdd0 [360|720|1200|1440|2880] [/q] [label] (fdd1; a: and b: too) */
+/* format fdd0 [360|720|1200|1440|2880] [/q] [label] */
 void cmd_format(const char *args, char *out, size_t max) {
     const char *p = args ? args : "";
     while (*p == ' ')
@@ -991,7 +986,7 @@ void cmd_format(const char *args, char *out, size_t max) {
         unit = p[3] - '0', len = p[4] == ':' ? 5 : 4;
     }
     if (unit >= 0 && p[len] && p[len] != ' ')
-        unit = -1; /* (fdd0x) */
+        unit = -1;
     if (unit < 0) {
         append(out, max,
                "Usage: format fdd0|fdd1 [160|180|320|360|720|1200|1440|2880] "
@@ -1032,7 +1027,7 @@ void cmd_format(const char *args, char *out, size_t max) {
         return;
     }
     if (!kb)
-        media = ok[0]; /* the drive's own size */
+        media = ok[0];
     for (int i = 0; i < n && media < 0; i++)
         if (FDD_FORMATS[ok[i]].kb == kb)
             media = ok[i];
@@ -1129,7 +1124,7 @@ void cmd_shutdown(const char *args, char *out, size_t max) {
     term_buf_push_text(out);
     out[0] = '\0';
     sleep_s(1);
-    fdd_flush(0); /* cached floppy writes first */
+    fdd_flush(0);
     fdd_flush(1);
     cpu_shutdown();
 }
@@ -1150,7 +1145,7 @@ void cmd_reboot(const char *args, char *out, size_t max) {
     term_buf_push_text(out);
     out[0] = '\0';
     sleep_s(1);
-    fdd_flush(0); /* cached floppy writes first */
+    fdd_flush(0);
     fdd_flush(1);
     cpu_reset();
 }
@@ -1398,7 +1393,7 @@ void cmd_netconf(const char *args, char *out, size_t max) {
     append(out, max, buf);
 }
 
-/* ftp: mount / umount a server's folder as /NET0, start / stop the server */
+/* ftp */
 void cmd_ftp(const char *args, char *out, size_t max) {
     char w[6][64];
     int n = 0;
@@ -1583,7 +1578,7 @@ void cmd_app(const char *args, char *out, size_t max) {
             append(out, max, "app run: need a name or path\n");
             return;
         }
-        /* a built-in by its name ("app run Setup"), else a .APP */
+
         for (int i = 0; i < app_registry_count; i++) {
             const registered_app_t *r = &app_registry[i];
             if ((r->menu_label && !strcasecmp(arg, r->menu_label)) ||

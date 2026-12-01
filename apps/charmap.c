@@ -20,7 +20,7 @@
 #define PX (GX + GW + 3) /* the large one, its codes */
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *font, *cpl, *grid, *big, *text, *copy;
     int sel; /* the character picked */
     int shown_cp;

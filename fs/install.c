@@ -38,7 +38,6 @@ static void put16(uint8_t *p, uint32_t v) {
 }
 
 // the FAT16 volume inst_erase makes
-
 typedef struct {
     uint32_t sectors;
     uint8_t spc;
@@ -60,11 +59,11 @@ static uint32_t clusters_of(uint32_t total, uint8_t spc, uint16_t spf) {
     return (total - RESERVED - 2u * spf - ROOT_ENTRIES * 32 / 512) / spc;
 }
 
-/* cluster sizes as MS-DOS FORMAT picks them; at most 2 GB */
-static bool plan(uint32_t disk, layout_t *l) {
-    if (disk < PART_START + MIN_SECTORS)
+/* cluster sizes at most 2 GB */
+static bool plan_room(uint32_t room, layout_t *l) {
+    if (room < MIN_SECTORS)
         return false;
-    uint32_t total = disk - PART_START;
+    uint32_t total = room;
     if (total > MAX_CLUSTERS * 64u + 2048u)
         total = MAX_CLUSTERS * 64u + 2048u;
     uint32_t mb = total / 2048;
@@ -75,11 +74,11 @@ static bool plan(uint32_t disk, layout_t *l) {
                   : mb <= 1024 ? 32
                                : 64;
     uint16_t spf = fat_sectors(total, spc);
-    if (clusters_of(total, spc, spf) < 4085) { /* small: 512-byte clusters */
+    if (clusters_of(total, spc, spf) < 4085) {
         spc = 1;
         spf = fat_sectors(total, spc);
     }
-    while (clusters_of(total, spc, spf) > MAX_CLUSTERS) { /* the 2 GB edge */
+    while (clusters_of(total, spc, spf) > MAX_CLUSTERS) {
         total -= spc;
         spf = fat_sectors(total, spc);
     }
@@ -89,8 +88,11 @@ static bool plan(uint32_t disk, layout_t *l) {
     return true;
 }
 
-// probe
+static bool plan(uint32_t disk, layout_t *l) {
+    return disk >= PART_START && plan_room(disk - PART_START, l);
+}
 
+// probe
 void inst_probe(uint8_t unit, inst_disk_t *d) {
     memset(d, 0, sizeof(*d));
     const ata_disk_t *a = ata_unit(unit);
@@ -111,7 +113,7 @@ void inst_probe(uint8_t unit, inst_disk_t *d) {
         return;
     }
     uint32_t vol = 0, len = 0;
-    if (fs_bpb_valid(b)) { /* one volume from sector 0 (the old layout) */
+    if (fs_bpb_valid(b)) {
         const bpb_t *p = (const bpb_t *)b;
         len = p->total_sectors_16 ? p->total_sectors_16 : p->total_sectors_32;
     } else if (b[510] == 0x55 && b[511] == 0xAA) {
@@ -151,11 +153,48 @@ void inst_probe(uint8_t unit, inst_disk_t *d) {
         d->can_keep = true;
 }
 
-// erase: partition table + empty FAT16
+void inst_probe_volume(uint8_t unit, const fs_part_t *p, inst_disk_t *d) {
+    memset(d, 0, sizeof(*d));
+    const ata_disk_t *a = ata_unit(unit);
+    if (!a || !a->present) {
+        d->kind = INST_NONE;
+        d->why_not = "no disk";
+        return;
+    }
+    snprintf(d->model, sizeof(d->model), "%s", a->model);
+    d->sectors = a->sectors;
+    d->partitioned = p->type != PART_WHOLE;
+    d->vol_lba = p->lba;
+    d->vol_sectors = p->sectors;
+    layout_t l;
+    if (!p->logical && d->partitioned && plan_room(p->sectors, &l))
+        d->new_sectors = l.sectors;
+    static uint8_t b[512];
+    if (!ata_read_sector(unit, p->lba, b) || !fs_bpb_valid(b)) {
+        d->kind = INST_OTHER;
+        d->why_not = "it is not formatted";
+        return;
+    }
+    const bpb_t *bp = (const bpb_t *)b;
+    d->kind = memcmp(b + 3, "ASMOS", 5) == 0 ? INST_ASMOS : INST_FAT;
+    if (bp->boot_sig == 0x29) {
+        memcpy(d->label, bp->volume_label, 11);
+        for (int i = 10; i >= 0 && d->label[i] == ' '; i--)
+            d->label[i] = 0;
+    }
+    if (p->logical)
+        d->why_not = "a logical drive can't start ASMOS";
+    else if (bp->reserved_sectors < 1 + BOOT_STAGE2_SECTORS)
+        d->why_not = "it has no room for the ASMOS loader "
+                     "(1 reserved sector: made by DOS FORMAT?)";
+    else
+        d->can_keep = true;
+}
 
+// erase
 static void chs(uint32_t lba, uint32_t heads, uint8_t *out) {
     uint32_t c = lba / (heads * 63);
-    if (c > 1023) { /* past what CHS reaches: the usual 1023/max/63 */
+    if (c > 1023) {
         out[0] = (uint8_t)(heads - 1);
         out[1] = 0xFF;
         out[2] = 0xFF;
@@ -174,23 +213,32 @@ const char *inst_erase(uint8_t unit, inst_progress_fn cb, void *user) {
     return inst_erase_label(unit, NULL, cb, user);
 }
 
-const char *inst_erase_label(uint8_t unit, const char *label,
-                             inst_progress_fn cb, void *user) {
-    char lab[11]; /* upper case, space padded */
+static const char *format_at(uint8_t unit, uint32_t start, const layout_t *lp,
+                             uint32_t heads, const char *lab, bool named,
+                             inst_progress_fn cb, void *user);
+
+/* "MY DISK" -> "MY DISK    " */
+static bool label_of(const char *label, char lab[11]) {
     int ln = 0;
     for (; label && label[ln] && ln < 11; ln++)
         lab[ln] = label[ln] >= 'a' && label[ln] <= 'z' ? (char)(label[ln] - 32)
                                                        : label[ln];
-    bool named = ln > 0;
     for (int i = ln; i < 11; i++)
         lab[i] = ' ';
+    return ln > 0;
+}
+
+const char *inst_erase_label(uint8_t unit, const char *label,
+                             inst_progress_fn cb, void *user) {
+    char lab[11];
+    bool named = label_of(label, lab);
     const ata_disk_t *a = ata_unit(unit);
     layout_t l;
     if (!a || !a->present)
         return "there is no such disk";
     if (!plan(a->sectors, &l))
         return "the disk is too small (ASMOS needs 5 MB)";
-    fs_unmount(unit);
+    fs_unmount_unit(unit);
     static uint8_t b[512];
     uint32_t heads = a->sectors > 1024u * 16 * 63 ? 255 : 16;
 
@@ -212,11 +260,20 @@ const char *inst_erase_label(uint8_t unit, const char *label,
     if (!wr(unit, 0, b))
         return "could not write to the disk";
     memset(b, 0, 512);
-    for (uint32_t s = 1; s < PART_START; s++) /* nothing old in the gap */
+    for (uint32_t s = 1; s < PART_START; s++)
         if (!wr(unit, s, b))
             return "could not write to the disk";
 
-    /* the volume: boot sector with the BPB (its code: inst_write_boot) */
+    return format_at(unit, PART_START, &l, heads, lab, named, cb, user);
+}
+
+/* an empty FAT16 volume at start */
+static const char *format_at(uint8_t unit, uint32_t start, const layout_t *lp,
+                             uint32_t heads, const char *lab, bool named,
+                             inst_progress_fn cb, void *user) {
+    layout_t l = *lp;
+    static uint8_t b[512];
+    /* the volume -> boot sector with the BPB */
     if (cb)
         cb(user, 5, "Formatting");
     memcpy(b, boot_vbr, 512);
@@ -231,7 +288,7 @@ const char *inst_erase_label(uint8_t unit, const char *label,
     put16(b + 0x16, l.spf);
     put16(b + 0x18, 63);
     put16(b + 0x1A, heads);
-    put32(b + 0x1C, PART_START);
+    put32(b + 0x1C, start);
     put32(b + 0x20, l.sectors >= 65536 ? l.sectors : 0);
     b[0x24] = 0x80;
     b[0x25] = 0;
@@ -239,17 +296,15 @@ const char *inst_erase_label(uint8_t unit, const char *label,
     put32(b + 0x27, time_seconds() * 2654435761u);
     memcpy(b + 0x2B, named ? lab : "ASMOS      ", 11);
     memcpy(b + 0x36, "FAT16   ", 8);
-    if (!wr(unit, PART_START, b))
+    if (!wr(unit, start, b))
         return "could not write to the disk";
 
-    /* reserved sectors, both FATs, the root: zero; each FAT starts with the
-     * media byte and an end mark */
     uint32_t n = RESERVED - 1 + 2u * l.spf + ROOT_ENTRIES * 32 / 512;
-    uint32_t lba = PART_START + 1;
+    uint32_t lba = start + 1;
     for (uint32_t i = 0; i < n; i++, lba++) {
         memset(b, 0, 512);
-        uint32_t f = lba - (PART_START + RESERVED);
-        if (lba >= PART_START + RESERVED && f % l.spf == 0 && f < 2u * l.spf) {
+        uint32_t f = lba - (start + RESERVED);
+        if (lba >= start + RESERVED && f % l.spf == 0 && f < 2u * l.spf) {
             b[0] = 0xF8;
             b[1] = b[2] = b[3] = 0xFF;
         }
@@ -265,18 +320,64 @@ const char *inst_erase_label(uint8_t unit, const char *label,
     return NULL;
 }
 
-// boot code
+/* one partition formatted again */
+const char *inst_format_volume(uint8_t unit, uint32_t lba, uint32_t sectors,
+                               const char *label, inst_progress_fn cb,
+                               void *user) {
+    char lab[11];
+    bool named = label_of(label, lab);
+    const ata_disk_t *a = ata_unit(unit);
+    if (!a || !a->present)
+        return "there is no such disk";
+    layout_t l;
+    if (!plan_room(sectors, &l))
+        return "the volume is too small (ASMOS needs 5 MB)";
+    fs_part_t p[16];
+    int np = fs_list_partitions(unit, p, 16), k = 0;
+    while (k < np && (p[k].type == PART_WHOLE || p[k].lba != lba))
+        k++;
+    if (k >= np)
+        return "there is no such partition";
+    fs_unmount_unit(unit);
 
+    static uint8_t m[512];
+    if (!ata_read_sector(unit, p[k].table, m))
+        return "could not read the disk";
+    uint8_t *e = m + 0x1BE + p[k].entry * 16;
+    e[4] = l.sectors >= 65536 ? PART_TYPE_FAT16 : PART_TYPE_FAT16_SMALL;
+    if (lba + sectors > 1024u * 255 * 63)
+        e[4] = PART_TYPE_FAT16_LBA;
+    if (!wr(unit, p[k].table, m))
+        return "could not write to the disk";
+    uint32_t heads = a->sectors > 1024u * 16 * 63 ? 255 : 16;
+    return format_at(unit, lba, &l, heads, lab, named, cb, user);
+}
+
+// boot code
 const char *inst_write_boot(uint8_t unit, int video_mode) {
-    static uint8_t b[512], v[512];
+    static uint8_t b[512];
     if (!ata_read_sector(unit, 0, b))
         return "could not read the disk";
     uint32_t vol = 0, len;
+    if (!fs_bpb_valid(b) && !fs_pick_partition(b, 0, &vol, &len))
+        return "the disk has no FAT16 partition";
+    return inst_write_boot_at(unit, vol, video_mode);
+}
+
+const char *inst_write_boot_at(uint8_t unit, uint32_t vol, int video_mode) {
+    static uint8_t b[512], v[512];
+    if (!ata_read_sector(unit, 0, b))
+        return "could not read the disk";
     bool parted = !fs_bpb_valid(b);
     if (parted) {
-        if (!fs_pick_partition(b, 0, &vol, &len))
-            return "the disk has no FAT16 partition";
-        /* our MBR code, its partition table; the volume the active one */
+        bool primary = false;
+        for (int i = 0; i < 4; i++)
+            primary |=
+                b[0x1BE + i * 16 + 4] && le32(b + 0x1BE + i * 16 + 8) == vol;
+        if (!primary)
+            return "a logical drive can't start ASMOS: pick a primary "
+                   "partition";
+        /* the MBR code, its partition table; the volume the active one */
         uint8_t m[512];
         memcpy(m, boot_mbr, 0x1B8);
         memcpy(m + 0x1B8, b + 0x1B8, 512 - 0x1B8);
@@ -305,11 +406,11 @@ const char *inst_write_boot(uint8_t unit, int video_mode) {
         if (!wr(unit, vol + 1 + i, b))
             return "could not write to the disk";
     }
-    /* our boot sector code around the volume's own BPB */
+
     memcpy(b, boot_vbr, 512);
     memcpy(b + 0x0B, v + 0x0B, 0x3E - 0x0B);
     memcpy(b + 3, "ASMOS1.0", 8);
-    put32(b + 0x1C, vol); /* hidden sectors: where it really is */
+    put32(b + 0x1C, vol);
     b[0x24] = 0x80;
     if (!wr(unit, vol, b))
         return "could not write to the disk";
@@ -317,7 +418,6 @@ const char *inst_write_boot(uint8_t unit, int video_mode) {
 }
 
 // files
-
 typedef struct {
     inst_progress_fn cb;
     void *user;
@@ -333,7 +433,6 @@ static void zip_progress(void *user, const char *name, uint32_t done,
               "Copying the system and the apps");
 }
 
-/* inst_copy_files_parts' filter, while it runs (NULL: everything) */
 static zip_want_fn s_filter;
 static void *s_filter_user;
 
@@ -350,7 +449,6 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
         return "could not make the SYSTEM folder";
     fs_set_attr(sys, ATTR_SYSTEM);
 
-    /* the old kernel goes first (it is read-only) */
     if (fs_find(dst, &de)) {
         fs_set_attr(dst, ATTR_ARCHIVE);
         if (!fs_delete(dst))
@@ -358,8 +456,6 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
     }
     const char *err = NULL;
 
-    /* ASMOS.ZIP: the apps, and the kernel compressed (half the floppy to
-     * read: it is the slow part) */
     if (zip) {
         if (cb)
             cb(user, 30, "Copying the system and the apps");
@@ -373,7 +469,6 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
             return "some files on the setup disk are damaged";
     }
 
-    /* not in it (an older setup floppy, or SYS): the plain file */
     if (!fs_find(dst, &de)) {
         if (!kernel)
             return "there is no KERNEL.SYS on the setup disk";
@@ -415,8 +510,7 @@ const char *inst_copy_files(uint8_t drive, const char *kernel, const char *zip,
     return NULL;
 }
 
-// the apps to choose (SETUP.INF)
-
+// the apps to choose
 static int field(const char **p, char *out, int sz) {
     int k = 0;
     while (**p && **p != '|' && **p != '\r' && **p != '\n') {
@@ -442,7 +536,7 @@ int inst_read_parts(const char *inf, inst_part_t *parts, int max) {
     buf[n] = 0;
     int count = 0;
     for (const char *p = buf; *p && count < max;) {
-        if (*p == ';' || *p == '\r' || *p == '\n') { /* (a note, a gap) */
+        if (*p == ';' || *p == '\r' || *p == '\n') {
             while (*p && *p != '\n')
                 p++;
             if (*p)
@@ -488,7 +582,6 @@ bool inst_part_installed(uint8_t drive, const inst_part_t *p) {
     return fs_find(path, &de);
 }
 
-/* which entries of ASMOS.ZIP: an app's by want[], the rest if all_else */
 typedef struct {
     const inst_part_t *parts;
     int n;
@@ -524,7 +617,7 @@ const char *inst_change_parts(uint8_t drive, const char *zip,
     if (!fs_drive_mounted(drive))
         return "the disk is not there";
     const char *root = g_drive_paths[drive];
-    /* out: the apps not wanted (their group's folder too, once empty) */
+
     for (int k = 0; k < n; k++) {
         if (want[k] || !inst_part_installed(drive, &parts[k]))
             continue;
@@ -537,11 +630,11 @@ const char *inst_change_parts(uint8_t drive, const char *zip,
             return "an app could not be taken out (is it running?)";
         char *slash = strrchr(path, '/');
         if (slash && slash - path > (int)strlen(root) + 5) {
-            *slash = 0; /* (its folder: gone if nothing else is in it) */
+            *slash = 0;
             fs_rmdir(path);
         }
     }
-    /* in: the wanted ones, from the setup floppy */
+
     bool any = false;
     for (int k = 0; k < n; k++)
         any |= want[k] && !inst_part_installed(drive, &parts[k]);
@@ -567,10 +660,6 @@ const char *inst_change_parts(uint8_t drive, const char *zip,
 }
 
 // the settings
-
-/* the drive's ASMOS.CFG (an update), else the defaults: a first boot's
- * (the kernel makes them light on a 386 when there is no ASMOS.CFG; Setup
- * makes the file, so it does that here, on the same machine) */
 static void read_cfg(uint8_t drive, os_config_t *c, char *path, int sz) {
     snprintf(path, sz, "%s%s", g_drive_paths[drive], CFG_PATH);
     os_config_t mine = g_cfg;

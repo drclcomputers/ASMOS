@@ -5,7 +5,7 @@
 #include "asmos.h"
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *name, *greeting, *count;
     int clicks;
 } hello_t;

@@ -20,7 +20,7 @@
 #define PIX_MAX (1280u * 1024u)  /* its pixels, at most (else smaller) */
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *view, *vsb, *hsb, *status;
     bmp_info_t bi;
     int kind; /* IMAGE_BMP (read in slices), IMAGE_GIF, IMAGE_JPEG, 'p' .PIC */

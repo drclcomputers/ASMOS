@@ -1,0 +1,16 @@
+# Copy Disk
+
+Copy Disk copies every sector, not the files, so the copy is exact: a
+floppy or a disk that starts a computer still does.
+
+- From and To: a floppy drive, a whole hard disk, or an image file
+  (.IMG, on any volume). Image file... asks for the file.
+- The same floppy drive for both: the disk is read into memory (as much
+  as fits), then you are asked to put in the destination disk, and back.
+- A floppy that isn't formatted is formatted as it is written.
+- Read it back to check it: every piece is read again and compared.
+
+What is on the destination is replaced, every partition and file, so
+Copy asks first. The disk ASMOS runs from can't be the destination, a
+hard disk only goes onto one at least as big, and an image can't go on
+the disk being copied. While it copies, nothing can write to the source.

@@ -21,7 +21,9 @@ static uint8_t s_current_drive = DRIVE_HDA;
 
 vfs_mount_t g_vfs_mounts[VFS_MOUNT_COUNT] = {
     {"/HDB", DRIVE_HDB}, {"/FDD0", DRIVE_FDD0}, {"/FDD1", DRIVE_FDD1},
-    {"/CD0", DRIVE_CD0}, {"/NET0", DRIVE_NET0},
+    {"/CD0", DRIVE_CD0}, {"/NET0", DRIVE_NET0}, {"/HDC", DRIVE_HDC},
+    {"/HDD", DRIVE_HDD}, {"/HDE", DRIVE_HDE},   {"/HDF", DRIVE_HDF},
+    {"/HDG", DRIVE_HDG}, {"/HDH", DRIVE_HDH},
 };
 
 const char *g_protected_paths[PROTECTED_PATH_COUNT] = {
@@ -32,7 +34,72 @@ const char *g_protected_paths[PROTECTED_PATH_COUNT] = {
 const char *g_drive_paths[DRIVE_COUNT] = {
     [DRIVE_HDA] = "/HDA",   [DRIVE_HDB] = "/HDB", [DRIVE_FDD0] = "/FDD0",
     [DRIVE_FDD1] = "/FDD1", [DRIVE_CD0] = "/CD0", [DRIVE_NET0] = "/NET0",
+    [DRIVE_HDC] = "/HDC",   [DRIVE_HDD] = "/HDD", [DRIVE_HDE] = "/HDE",
+    [DRIVE_HDF] = "/HDF",   [DRIVE_HDG] = "/HDG", [DRIVE_HDH] = "/HDH",
 };
+
+// hard disk volumes
+static const uint8_t HD_IDS[HD_VOLUMES] = {DRIVE_HDA, DRIVE_HDB, DRIVE_HDC,
+                                           DRIVE_HDD, DRIVE_HDE, DRIVE_HDF,
+                                           DRIVE_HDG, DRIVE_HDH};
+
+bool fs_is_hd(uint8_t drive_id) { return fs_hd_index(drive_id) >= 0; }
+
+int fs_hd_index(uint8_t drive_id) {
+    for (int i = 0; i < HD_VOLUMES; i++)
+        if (HD_IDS[i] == drive_id)
+            return i;
+    return -1;
+}
+
+uint8_t fs_hd_drive(int index) {
+    return index >= 0 && index < HD_VOLUMES ? HD_IDS[index] : DRIVE_COUNT;
+}
+
+typedef struct {
+    bool used;
+    uint8_t unit;
+    uint32_t lba, sectors;
+} hd_place_t;
+static hd_place_t s_hd[HD_VOLUMES];
+static bool s_rescanning;
+static int s_lock_src = -1, s_lock_dst = -1; /* fs_disk_busy */
+static uint8_t s_lock_fdd;
+
+void fs_disk_busy(int src_unit, int dst_unit, uint8_t floppies) {
+    s_lock_src = src_unit;
+    s_lock_dst = dst_unit;
+    s_lock_fdd = floppies;
+}
+
+static uint8_t s_readonly = DRIVE_COUNT;
+void fs_volume_readonly(uint8_t drive) { s_readonly = drive; }
+
+static bool busy(uint8_t drive_id, bool write) {
+    if (write && drive_id == s_readonly)
+        return true;
+    if ((drive_id == DRIVE_FDD0 && (s_lock_fdd & 1)) ||
+        (drive_id == DRIVE_FDD1 && (s_lock_fdd & 2)))
+        return true;
+    if (!fs_is_hd(drive_id))
+        return false;
+    int u = g_drives[drive_id].unit;
+    return u == s_lock_dst || (write && u == s_lock_src);
+}
+
+bool fs_hd_where(uint8_t drive_id, uint8_t *unit, uint32_t *lba,
+                 uint32_t *sectors) {
+    int i = fs_hd_index(drive_id);
+    if (i < 0 || !s_hd[i].used)
+        return false;
+    if (unit)
+        *unit = s_hd[i].unit;
+    if (lba)
+        *lba = s_hd[i].lba;
+    if (sectors)
+        *sectors = s_hd[i].sectors;
+    return true;
+}
 
 bool path_is_protected(const char *name_or_path) {
     if (!name_or_path)
@@ -49,12 +116,9 @@ bool path_is_protected(const char *name_or_path) {
     return false;
 }
 
-/* On a disk change, unmount immediately and remount on next access; open
- * files and directories still refer to the old disk. */
+/* On a disk change, unmount immediately and remount on next access */
 static bool s_remount[DRIVE_COUNT];
 
-/* After a failed access on a changed disk: mounted, unmount it (mounted
- * again on the next access) and fail; not mounted (mounting), retry. */
 static bool fdd_check_change(uint8_t drive_id) {
     if (!fdd_take_change(drive_id == DRIVE_FDD0 ? 0 : 1))
         return false;
@@ -66,7 +130,6 @@ static bool fdd_check_change(uint8_t drive_id) {
     return true;
 }
 
-/* mounted, or (once after a disk change) mounted again now */
 static bool drive_ready(uint8_t drive_id) {
     if (fs_drive_mounted(drive_id))
         return true;
@@ -77,11 +140,12 @@ static bool drive_ready(uint8_t drive_id) {
 }
 
 bool fs_read_sector(uint8_t drive_id, uint32_t lba, void *buf) {
+    if (busy(drive_id, false))
+        return false;
+    if (fs_is_hd(drive_id))
+        return ata_read_sector(g_drives[drive_id].unit,
+                               g_drives[drive_id].base_lba + lba, buf);
     switch (drive_id) {
-    case DRIVE_HDA:
-    case DRIVE_HDB:
-        return ata_read_sector(drive_id, g_drives[drive_id].base_lba + lba,
-                               buf);
     case DRIVE_FDD0:
     case DRIVE_FDD1:
         for (int k = 0; k < 2; k++) {
@@ -97,12 +161,13 @@ bool fs_read_sector(uint8_t drive_id, uint32_t lba, void *buf) {
 }
 
 bool fs_write_sector(uint8_t drive_id, uint32_t lba, const void *buf) {
-    fat_cache_wrote(drive_id, lba, buf); /* a FAT sector: the cache follows */
+    if (busy(drive_id, true))
+        return false;
+    fat_cache_wrote(drive_id, lba, buf);
+    if (fs_is_hd(drive_id))
+        return ata_write_sector(g_drives[drive_id].unit,
+                                g_drives[drive_id].base_lba + lba, buf);
     switch (drive_id) {
-    case DRIVE_HDA:
-    case DRIVE_HDB:
-        return ata_write_sector(drive_id, g_drives[drive_id].base_lba + lba,
-                                buf);
     case DRIVE_FDD0:
     case DRIVE_FDD1:
         for (int k = 0; k < 2; k++) {
@@ -118,12 +183,13 @@ bool fs_write_sector(uint8_t drive_id, uint32_t lba, const void *buf) {
 }
 
 bool fs_read_sectors(uint8_t drive_id, uint32_t lba, int count, void *buf) {
-    if (count < 1 || count > 128)
+    if (count < 1 || count > 128 || busy(drive_id, false))
         return false;
-    if (drive_id == DRIVE_HDA || drive_id == DRIVE_HDB)
-        return ata_read_sectors(drive_id, g_drives[drive_id].base_lba + lba,
+    if (fs_is_hd(drive_id))
+        return ata_read_sectors(g_drives[drive_id].unit,
+                                g_drives[drive_id].base_lba + lba,
                                 (uint8_t)count, buf);
-    for (int i = 0; i < count; i++) /* (floppies: from the track cache) */
+    for (int i = 0; i < count; i++)
         if (!fs_read_sector(drive_id, lba + i, (uint8_t *)buf + i * 512))
             return false;
     return true;
@@ -131,27 +197,24 @@ bool fs_read_sectors(uint8_t drive_id, uint32_t lba, int count, void *buf) {
 
 bool fs_write_sectors(uint8_t drive_id, uint32_t lba, int count,
                       const void *buf) {
-    if (count < 1 || count > 128)
+    if (count < 1 || count > 128 || busy(drive_id, true))
         return false;
-    if (drive_id != DRIVE_HDA && drive_id != DRIVE_HDB) {
+    if (!fs_is_hd(drive_id)) {
         for (int i = 0; i < count; i++)
             if (!fs_write_sector(drive_id, lba + i,
                                  (const uint8_t *)buf + i * 512))
                 return false;
         return true;
     }
-    for (int i = 0; i < count; i++) /* (a FAT sector: the cache follows) */
+    for (int i = 0; i < count; i++)
         fat_cache_wrote(drive_id, lba + i, (const uint8_t *)buf + i * 512);
-    return ata_write_sectors(drive_id, g_drives[drive_id].base_lba + lba,
-                             (uint8_t)count, buf);
+    return ata_write_sectors(g_drives[drive_id].unit,
+                             g_drives[drive_id].base_lba + lba, (uint8_t)count,
+                             buf);
 }
 
 static fat_vol_t *vol(uint8_t drive_id) { return &g_drives[drive_id]; }
 
-/* Whole sectors from cur_cluster's sector `first` on, in a row on the
- * disk: the rest of the cluster, and of the clusters after it that follow
- * it on the disk too (the file's chain as it is: none are allocated
- * here); at most `want`, and 128 (64 KB: one disk command) */
 static int sector_run(uint8_t drive_id, uint16_t cluster, uint32_t first,
                       uint32_t want) {
     fat_vol_t *v = vol(drive_id);
@@ -190,15 +253,10 @@ static void zero_cluster(uint8_t drive_id, uint16_t cluster) {
         fs_write_sector(drive_id, lba + s, zero);
 }
 
-// directory walking, with long file names (Windows 95 and later)
-/*
- * VFAT names use checksum-linked, 13-character entries before the 8.3 alias.
- * Read and write both names; overlong names fall back to the alias, and
- * non-ASCII characters display as '_'.
- */
+// directory walking, with long file names
 #define ATTR_LFN 0x0F
-#define LFN_MAX 20 /* 20 x 13 = 260 characters: the longest name on disk */
-#define CASE_LOWER_BASE 0x08 /* Windows NT: the 8.3 name is lower case */
+#define LFN_MAX 20
+#define CASE_LOWER_BASE 0x08
 #define CASE_LOWER_EXT 0x10
 
 static bool is_lfn(const dir_entry_t *e) {
@@ -212,15 +270,14 @@ static uint8_t lfn_checksum(const uint8_t name11[11]) {
     return sum;
 }
 
-/* where the 13 UCS-2 characters sit in a long-name entry */
 static const uint8_t k_lfn_off[13] = {1,  3,  5,  7,  9,  14, 16,
                                       18, 20, 22, 24, 28, 30};
 
 typedef struct {
     char name[FS_NAME_SZ];
     uint8_t sum;
-    uint8_t expect; /* the next piece expected (counts down to 1); 0: none */
-    bool done;      /* all pieces seen, down to piece 1 */
+    uint8_t expect;
+    bool done;
     bool too_long;
 } lfn_acc;
 
@@ -232,7 +289,7 @@ static void lfn_reset(lfn_acc *a) {
 static void lfn_feed(lfn_acc *a, const dir_entry_t *e) {
     const uint8_t *r = (const uint8_t *)e;
     uint8_t ord = r[0];
-    if (ord & 0x40) { /* the last piece: comes first */
+    if (ord & 0x40) {
         int n = ord & 0x3F;
         if (n == 0 || n > LFN_MAX) {
             lfn_reset(a);
@@ -244,7 +301,7 @@ static void lfn_feed(lfn_acc *a, const dir_entry_t *e) {
         a->too_long = false;
         a->done = false;
     } else if (!a->expect || ord != a->expect || r[13] != a->sum) {
-        lfn_reset(a); /* out of order: not a name */
+        lfn_reset(a);
         return;
     }
     int base = (a->expect - 1) * 13;
@@ -271,7 +328,7 @@ static const char *lfn_take(lfn_acc *a, const dir_entry_t *e) {
     return ok ? a->name : NULL;
 }
 
-/* the 8.3 name as text: "README.TXT" (lower case if Windows NT said so) */
+/* the 8.3 name as text */
 void fs_entry_name(const dir_entry_t *e, char out[13]) {
     int j = 0;
     bool lb = e->reserved & CASE_LOWER_BASE, le = e->reserved & CASE_LOWER_EXT;
@@ -287,8 +344,7 @@ void fs_entry_name(const dir_entry_t *e, char out[13]) {
     out[j] = '\0';
 }
 
-/* Called for every file and folder (not '.'-skipping; not the volume label)
- * with its long name, or NULL. Return false to stop. */
+/* Called for every file and folder */
 typedef bool (*dir_cb)(uint8_t drive_id, dir_entry_t *entry, const char *lname,
                        uint32_t lba, int idx, void *user);
 
@@ -321,8 +377,7 @@ static int scan_sector(uint8_t drive_id, uint32_t lba, lfn_acc *a, dir_cb cb,
     return 1;
 }
 
-/* the CD: entries from fs/iso9660.c, as if from a FAT folder (no place in
- * a sector: nothing on it is ever written) */
+/* the CD */
 typedef struct {
     dir_cb cb;
     void *user;
@@ -345,7 +400,7 @@ static bool dir_iterate(uint8_t drive_id, uint16_t dir_cluster, dir_cb cb,
         return g_drives[DRIVE_CD0].mounted &&
                iso_iterate(dir_cluster, cd_iter_cb, &c);
     }
-    if (drive_id == DRIVE_NET0) { /* the same, from the server */
+    if (drive_id == DRIVE_NET0) {
         cd_iter c = {cb, user};
         return g_drives[DRIVE_NET0].mounted &&
                netfs_iterate(dir_cluster, net_iter_cb, &c);
@@ -376,7 +431,7 @@ static bool dir_iterate(uint8_t drive_id, uint16_t dir_cluster, dir_cb cb,
     return true;
 }
 
-/* the n-th sector of a directory (cluster 0: the root); false past its end */
+/* the n-th sector of a directory */
 static bool dir_sector(uint8_t drive_id, uint16_t dir_cluster, uint32_t n,
                        uint32_t *lba) {
     fat_vol_t *v = vol(drive_id);
@@ -400,8 +455,7 @@ static bool dir_sector(uint8_t drive_id, uint16_t dir_cluster, uint32_t n,
     return true;
 }
 
-/* Free a file's long-name entries: only those right before it, with its
- * checksum, are touched, never another file's. */
+/* Free a file's long-name entries */
 static void lfn_clear(uint8_t drive_id, uint16_t dir_cluster,
                       const char name11[11]) {
     struct {
@@ -435,8 +489,8 @@ static void lfn_clear(uint8_t drive_id, uint16_t dir_cluster,
                 nrun = 0;
                 continue;
             }
-            /* the file: free the long-name entries that belong to it */
-            uint8_t sum = lfn_checksum((const uint8_t *)&e[i]); /* name+ext */
+
+            uint8_t sum = lfn_checksum((const uint8_t *)&e[i]);
             uint8_t sb[512];
             uint32_t have = 0xFFFFFFFF;
             for (int k = 0; k < nrun; k++) {
@@ -459,16 +513,13 @@ static void lfn_clear(uint8_t drive_id, uint16_t dir_cluster,
 }
 
 // names
-
-/* a long name may hold anything but these (and control characters) */
 bool fs_long_char_ok(char c) {
     if ((unsigned char)c < 0x20 || (unsigned char)c >= 0x7F)
         return false;
     return !strchr("\\/:*?\"<>|", c);
 }
 
-/* Copy name without leading spaces and trailing spaces and dots (Windows
- * drops those); false if it's empty or too long for FS_NAME_MAX. */
+/* Copy name without leading spaces and trailing spaces and dots */
 static bool name_trim(const char *in, char out[FS_NAME_SZ]) {
     while (*in == ' ')
         in++;
@@ -516,8 +567,7 @@ static int part_case(const char *s, int len) {
     return up && lo ? 2 : lo ? 1 : 0;
 }
 
-/* an 8.3 name keeps all-lower parts in its case flags (like Windows NT);
- * only mixed case ("ReadMe.txt") needs a long name */
+/* an 8.3 name keeps all-lower parts in its case flags */
 static bool needs_lfn(const char *n, uint8_t *case_flags) {
     *case_flags = 0;
     if (!fs_name_is_83(n))
@@ -538,11 +588,11 @@ static bool needs_lfn(const char *n, uint8_t *case_flags) {
 }
 
 typedef struct {
-    const char *name; /* trimmed */
+    const char *name;
     char n83[12];
     bool is83;
     dir_entry_t *out;
-    char *lname_out; /* FS_NAME_SZ, may be NULL */
+    char *lname_out;
     uint32_t lba;
     int idx;
     bool found;
@@ -570,7 +620,7 @@ static bool lookup_cb(uint8_t drive_id, dir_entry_t *e, const char *lname,
     return true;
 }
 
-/* find a file or folder by its long or its 8.3 name (any case) */
+/* find a file or folder by its long or its 8.3 name */
 static bool lookup(uint8_t drive_id, uint16_t dir_cluster, const char *name,
                    dir_entry_t *out, char *lname_out, uint32_t *lba, int *idx) {
     char t[FS_NAME_SZ];
@@ -596,9 +646,7 @@ bool fs_find_name(uint8_t drive_id, uint16_t dir_cluster, const char *name,
                   NULL);
 }
 
-/* The 8.3 alias of a long name, as Windows makes it: upper case, without
- * spaces and inner dots, other unfit characters as '_', the base cut to fit
- * "~N" for the first N not taken: "My Long File.txt" -> MYLONG~1.TXT */
+/* The 8.3 alias of a long name */
 static bool make_alias(uint8_t drive_id, uint16_t dir_cluster, const char *n,
                        char out83[12]) {
     char base[FS_NAME_SZ], ext[4];
@@ -641,9 +689,7 @@ static bool make_alias(uint8_t drive_id, uint16_t dir_cluster, const char *n,
 
 // adding entries
 
-/* Put e (and, if lname, its long-name pieces before it) into a run of free
- * slots, growing the folder when it's full (not the root: it has a fixed
- * size). Gives where the 8.3 entry went. */
+/* Put e into a run of free slots, growing the folder when it's full  */
 static bool dir_put(uint8_t drive_id, uint16_t dir_cluster, const char *lname,
                     const dir_entry_t *e, uint32_t *out_lba, int *out_idx) {
     fat_vol_t *v = vol(drive_id);
@@ -652,7 +698,7 @@ static bool dir_put(uint8_t drive_id, uint16_t dir_cluster, const char *lname,
     uint8_t buf[512];
     uint32_t lba, start = 0;
     int run = 0;
-    bool end = false; /* past the folder's end marker: all free */
+    bool end = false;
 
     for (int pass = 0; pass < 2 && run < total; pass++) {
         run = 0;
@@ -676,8 +722,8 @@ static bool dir_put(uint8_t drive_id, uint16_t dir_cluster, const char *lname,
         if (run >= total)
             break;
         if (dir_cluster == 0)
-            return false; /* the root is full */
-        /* add a cluster to the folder; the run may begin at the old end */
+            return false;
+
         uint16_t last = dir_cluster, nx;
         while (vol_cluster_active(v, nx = fat_get(drive_id, last)))
             last = nx;
@@ -695,7 +741,7 @@ static bool dir_put(uint8_t drive_id, uint16_t dir_cluster, const char *lname,
     for (int k = 0; k <= total; k++) {
         uint32_t slot = start + k;
         if (!dir_sector(drive_id, dir_cluster, slot / 16, &lba))
-            break; /* the folder ends right after the run */
+            break;
         if (lba != have) {
             if (have != 0xFFFFFFFF && !fs_write_sector(drive_id, have, buf))
                 return false;
@@ -704,13 +750,13 @@ static bool dir_put(uint8_t drive_id, uint16_t dir_cluster, const char *lname,
             have = lba;
         }
         uint8_t *r = buf + (slot % 16) * 32;
-        if (k == total) { /* after the run: keep the end marker */
+        if (k == total) {
             if (end)
                 r[0] = DIR_ENTRY_END;
             break;
         }
         if (k < nl) {
-            int ord = nl - k; /* the last piece first */
+            int ord = nl - k;
             memset(r, 0, 32);
             r[0] = (uint8_t)(ord | (k == 0 ? 0x40 : 0));
             r[11] = ATTR_LFN;
@@ -734,8 +780,7 @@ static bool dir_put(uint8_t drive_id, uint16_t dir_cluster, const char *lname,
     return true;
 }
 
-/* Name e for name (8.3 if it fits, else a long name and its alias) and put
- * it in the folder; false if the name is taken or bad. */
+/* Name e for name */
 static bool make_entry(uint8_t drive_id, uint16_t dir_cluster, const char *name,
                        dir_entry_t *e, uint32_t *lba, int *idx) {
     char t[FS_NAME_SZ];
@@ -772,7 +817,7 @@ static void stamp_new(dir_entry_t *e, uint8_t attr, uint16_t cluster) {
     e->modify_date = e->create_date;
 }
 
-/* mark the 8.3 entry at lba/idx free (after lfn_clear for its long name) */
+/* mark the 8.3 entry at lba/idx free */
 static bool free_slot(uint8_t drive_id, uint32_t lba, int idx) {
     uint8_t buf[512];
     if (!fs_read_sector(drive_id, lba, buf))
@@ -781,7 +826,6 @@ static bool free_slot(uint8_t drive_id, uint32_t lba, int idx) {
     return fs_write_sector(drive_id, lba, buf);
 }
 
-/* '.'-less walk for copying folders */
 typedef struct {
     dir_cb cb;
     void *user;
@@ -863,7 +907,7 @@ static bool find83(uint8_t drive_id, uint16_t dir_cluster, const char *name83,
 typedef struct {
     const char *name;
     bool done;
-    int action; /* 0: delete a file, 2: a folder (its clusters go too) */
+    int action; /* 0: delete a file, 2: a folder */
 } modify_ctx;
 
 static bool modify_cb(uint8_t drive_id, dir_entry_t *e, const char *lname,
@@ -902,7 +946,7 @@ static void extract_volume_label(fat_vol_t *v) {
                 if (entries[i].name[0] == DIR_ENTRY_END)
                     break;
                 if ((entries[i].attr & ATTR_VOLUME_ID) &&
-                    (entries[i].attr & 0x3F) != 0x0F) { /* not a long name */
+                    (entries[i].attr & 0x3F) != 0x0F) {
                     int k = 0;
                     for (int m = 0; m < 8 && entries[i].name[m] != ' '; m++)
                         v->label[k++] = entries[i].name[m];
@@ -915,13 +959,11 @@ static void extract_volume_label(fat_vol_t *v) {
         }
     }
 
-    if (v->label[0] == '\0') {
-        const char *names[] = {"HDA", "HDB", "FDD0", "FDD1"};
-        strncpy(v->label, names[v->drive_id], 11);
-    }
+    if (v->label[0] == '\0' && v->drive_id < DRIVE_COUNT)
+        strncpy(v->label, g_drive_paths[v->drive_id] + 1, 11);
 }
 
-/* any change to names on any disk (fs.h) */
+/* any change to names on any disk */
 uint32_t g_fs_rev;
 
 static uint32_t s_boot_volume;
@@ -987,33 +1029,30 @@ bool fs_mount_drive(uint8_t drive_id) {
 
     if (drive_id == DRIVE_CD0) /* ISO 9660 */
         return cd_check() == CD_READY && iso_mount(v);
-    if (drive_id == DRIVE_NET0) /* FTP: when connected (fs/netfs.h) */
+    if (drive_id == DRIVE_NET0) /* FTP: when connected */
         return netfs_mount(v);
 
     uint8_t tmp_buf[512];
     v->base_lba = 0;
     fat_cache_drop(drive_id);
-    if (!fs_read_sector(drive_id, 0, tmp_buf))
-        return false;
-    if ((drive_id == DRIVE_HDA || drive_id == DRIVE_HDB) &&
-        !fs_bpb_valid(tmp_buf)) {
-        /* a partitioned disk: the volume is a FAT partition */
-        uint32_t start, len;
-        if (!fs_pick_partition(tmp_buf,
-                               drive_id == DRIVE_HDA ? s_boot_volume : 0,
-                               &start, &len))
+    if (fs_is_hd(drive_id)) {
+        if (!fs_hd_where(drive_id, NULL, NULL, NULL) && !s_rescanning) {
+            fs_rescan_volumes();
+            return g_drives[drive_id].mounted;
+        }
+        if (!fs_hd_where(drive_id, &v->unit, &v->base_lba, NULL) ||
+            v->unit == s_lock_dst)
             return false;
-        v->base_lba = start;
         if (!fs_read_sector(drive_id, 0, tmp_buf) || !fs_bpb_valid(tmp_buf)) {
             v->base_lba = 0;
             return false;
         }
-    }
+    } else if (!fs_read_sector(drive_id, 0, tmp_buf))
+        return false;
     memcpy(&v->bpb, tmp_buf, sizeof(bpb_t));
     if (v->bpb.bytes_per_sector != 512 || !v->bpb.sectors_per_cluster ||
         !v->bpb.fat_count) {
-        /* DOS 1.x floppies have no BPB: the FAT's media byte says the
-         * size, and the size gives the standard layout */
+
         if (drive_id != DRIVE_FDD0 && drive_id != DRIVE_FDD1)
             return false;
         uint8_t unit = drive_id == DRIVE_FDD0 ? 0 : 1;
@@ -1022,7 +1061,7 @@ bool fs_mount_drive(uint8_t drive_id) {
             fdd_media_from_byte(tmp_buf[0]))
             m = fdd_media_from_byte(tmp_buf[0]);
         if (m <= FDD_MEDIA_NONE || m > FDD_MEDIA_360K)
-            return false; /* the later sizes always have a BPB */
+            return false;
         const fdd_format_t *f = &FDD_FORMATS[m];
         memset(&v->bpb, 0, sizeof(v->bpb));
         v->bpb.bytes_per_sector = 512;
@@ -1047,10 +1086,6 @@ bool fs_mount_drive(uint8_t drive_id) {
     v->cluster_count = (total - v->data_lba) / v->bpb.sectors_per_cluster;
     v->fat_type = (v->cluster_count < 4085) ? FAT_TYPE_FAT12 : FAT_TYPE_FAT16;
 
-    /* Clamp to what one FAT copy can address. The default image has 16110
-     * data clusters but a 32-sector FAT (8192 entries): clusters past 8190
-     * made fat_set write into FAT #2 and then the ROOT DIRECTORY, wiping
-     * files once ~16 MB were used. */
     uint32_t fat_entries =
         (v->fat_type == FAT_TYPE_FAT12)
             ? (uint32_t)v->bpb.sectors_per_fat * 512u * 2u / 3u
@@ -1084,17 +1119,199 @@ bool fs_drive_mounted(uint8_t drive_id) {
     return g_drives[drive_id].mounted;
 }
 
+bool fs_part_is_extended(uint8_t t) {
+    return t == 0x05 || t == 0x0F || t == 0x85;
+}
+
+const char *fs_part_type_name(uint8_t t) {
+    switch (t) {
+    case PART_WHOLE:
+        return "FAT (no partitions)";
+    case PART_TYPE_FAT12:
+        return "FAT12";
+    case PART_TYPE_FAT16_SMALL:
+    case PART_TYPE_FAT16:
+    case PART_TYPE_FAT16_LBA:
+        return "FAT16";
+    case 0x05:
+    case 0x0F:
+    case 0x85:
+        return "Extended";
+    case 0x07:
+        return "NTFS/HPFS";
+    case 0x0B:
+    case 0x0C:
+        return "FAT32";
+    case 0x82:
+        return "Linux swap";
+    case 0x83:
+        return "Linux";
+    case 0xA5:
+        return "BSD";
+    default:
+        return "Other";
+    }
+}
+
+static uint32_t le32(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+           (uint32_t)p[3] << 24;
+}
+
+int fs_list_partitions(uint8_t unit, fs_part_t *out, int max) {
+    if (max <= 0)
+        return 0;
+    static uint8_t b[512];
+    const ata_disk_t *a = ata_unit(unit);
+    if (!a || !a->present || !ata_read_sector(unit, 0, b))
+        return -1;
+    int n = 0;
+    if (fs_bpb_valid(b)) {
+        const bpb_t *p = (const bpb_t *)b;
+        memset(&out[0], 0, sizeof(out[0]));
+        out[0].type = PART_WHOLE;
+        out[0].sectors =
+            p->total_sectors_16 ? p->total_sectors_16 : p->total_sectors_32;
+        out[0].slot = -1;
+        out[0].drive = fs_hd_find(unit, 0);
+        return 1;
+    }
+    if (b[510] != 0x55 || b[511] != 0xAA)
+        return 0;
+    uint32_t ext = 0;
+    uint8_t mbr[64];
+    memcpy(mbr, b + 0x1BE, 64);
+    for (int i = 0; i < 4; i++) {
+        const uint8_t *e = mbr + i * 16;
+        uint32_t st = le32(e + 8), len = le32(e + 12);
+        if (!e[4] || !len)
+            continue;
+        if (fs_part_is_extended(e[4])) {
+            if (!ext)
+                ext = st;
+            continue;
+        }
+        if (n < max) {
+            memset(&out[n], 0, sizeof(out[n]));
+            out[n].type = e[4];
+            out[n].lba = st;
+            out[n].sectors = len;
+            out[n].active = e[0] == 0x80;
+            out[n].slot = (int8_t)i;
+            out[n].drive = DRIVE_COUNT;
+            out[n].entry = (uint8_t)i;
+            n++;
+        }
+    }
+
+    uint32_t ebr = ext;
+    for (int k = 0; ebr && k < 32 && n < max; k++) {
+        if (!ata_read_sector(unit, ebr, b) || b[510] != 0x55 || b[511] != 0xAA)
+            break;
+        const uint8_t *e = b + 0x1BE, *next = b + 0x1CE;
+        if (e[4] && le32(e + 12)) {
+            memset(&out[n], 0, sizeof(out[n]));
+            out[n].type = e[4];
+            out[n].lba = ebr + le32(e + 8);
+            out[n].sectors = le32(e + 12);
+            out[n].logical = true;
+            out[n].slot = (int8_t)(4 + k);
+            out[n].drive = DRIVE_COUNT;
+            out[n].table = ebr;
+            n++;
+        }
+        uint32_t nx = fs_part_is_extended(next[4]) ? le32(next + 8) : 0;
+        ebr = nx ? ext + nx : 0;
+    }
+    for (int i = 0; i < n; i++)
+        out[i].drive = fs_hd_find(unit, out[i].lba);
+    return n;
+}
+
+/* a FAT volume that mounts */
+static bool fat_at(uint8_t unit, uint32_t lba) {
+    static uint8_t b[512];
+    return ata_read_sector(unit, lba, b) && fs_bpb_valid(b);
+}
+
+/* HDA..HDH: the volume ASMOS started from first, then that disk's others, then
+ * the other disks' */
+static void scan_volumes(void) {
+    memset(s_hd, 0, sizeof(s_hd));
+    int n = 0;
+    for (int u = 0; u < ata_unit_count() && n < HD_VOLUMES; u++) {
+        fs_part_t p[16];
+        int np = fs_list_partitions((uint8_t)u, p, 16);
+        int first = -1;
+        if (u == 0) {
+            for (int pass = 0; pass < 3 && first < 0; pass++)
+                for (int i = 0; i < np; i++) {
+                    bool fat =
+                        p[i].type == PART_WHOLE || fs_part_is_fat(p[i].type);
+                    if (!fat || p[i].logical)
+                        continue;
+                    if ((pass == 0 && s_boot_volume &&
+                         p[i].lba == s_boot_volume) ||
+                        (pass == 1 && p[i].active) || pass == 2) {
+                        first = i;
+                        break;
+                    }
+                }
+        }
+        for (int k = -1; k < np && n < HD_VOLUMES; k++) {
+            int i = k < 0 ? first : k;
+            if (i < 0 || (k >= 0 && i == first))
+                continue;
+            if (p[i].type != PART_WHOLE && !fs_part_is_fat(p[i].type))
+                continue;
+            if (!fat_at((uint8_t)u, p[i].lba))
+                continue;
+            s_hd[n].used = true;
+            s_hd[n].unit = (uint8_t)u;
+            s_hd[n].lba = p[i].lba;
+            s_hd[n].sectors = p[i].sectors;
+            n++;
+        }
+    }
+}
+
+void fs_unmount_unit(uint8_t unit) {
+    for (int i = 0; i < HD_VOLUMES; i++)
+        if (s_hd[i].used && s_hd[i].unit == unit)
+            fs_unmount(HD_IDS[i]);
+}
+
+uint8_t fs_hd_find(uint8_t unit, uint32_t lba) {
+    for (int i = 0; i < HD_VOLUMES; i++)
+        if (s_hd[i].used && s_hd[i].unit == unit && s_hd[i].lba == lba)
+            return HD_IDS[i];
+    return DRIVE_COUNT;
+}
+
+void fs_rescan_volumes(void) {
+    s_rescanning = true;
+    for (int i = 0; i < HD_VOLUMES; i++)
+        fs_unmount(HD_IDS[i]);
+    scan_volumes();
+    for (int i = 0; i < HD_VOLUMES; i++)
+        if (s_hd[i].used)
+            fs_mount_drive(HD_IDS[i]);
+    s_rescanning = false;
+    g_fs_rev++;
+}
+
 bool fs_mount(void) {
     memset(g_drives, 0, sizeof(g_drives));
-    /* every drive there is; HDA may be missing or blank (booted from the
-     * setup floppy to install on a new disk) */
+    scan_volumes();
     bool hda = fs_mount_drive(DRIVE_HDA);
-    fs_mount_drive(DRIVE_HDB);
+    for (int i = 1; i < HD_VOLUMES; i++)
+        if (s_hd[i].used)
+            fs_mount_drive(HD_IDS[i]);
     if (fdd_init(0))
         fs_mount_drive(DRIVE_FDD0);
     if (fdd_init(1))
         fs_mount_drive(DRIVE_FDD1);
-    if (cd_present() && cd_check() == CD_CHANGED) /* (just powered on) */
+    if (cd_present() && cd_check() == CD_CHANGED)
         cd_check();
     fs_mount_drive(DRIVE_CD0);
     s_current_drive = DRIVE_HDA;
@@ -1116,8 +1333,7 @@ void fs_unmount(uint8_t drive_id) {
         iso_unmount();
 }
 
-/* A disc in, out or swapped: TEST UNIT READY says so (a disc put in
- * reports "changed" once, then "ready"). */
+/* A disc in, out or swapped */
 bool fs_cd_poll(void) {
     static uint32_t last;
     if (!cd_present() || pit_ticks - last < 500)
@@ -1129,7 +1345,7 @@ bool fs_cd_poll(void) {
         if (was)
             fs_unmount(DRIVE_CD0);
         if (st == CD_CHANGED && cd_check() == CD_READY)
-            fs_mount_drive(DRIVE_CD0); /* (it is often ready at once) */
+            fs_mount_drive(DRIVE_CD0);
     } else if (st == CD_READY && !was) {
         fs_mount_drive(DRIVE_CD0);
     }
@@ -1160,8 +1376,6 @@ bool fs_fdd_poll(uint8_t *lost) {
     return gone;
 }
 
-/* copy the next path component (up to '/'); one longer than any name is
- * cut so it can't match */
 static const char *next_component(const char *p, char out[FS_NAME_SZ + 2]) {
     int i = 0;
     while (*p && *p != '/') {
@@ -1173,15 +1387,15 @@ static const char *next_component(const char *p, char out[FS_NAME_SZ + 2]) {
     return p;
 }
 
-// profiles (os/users.h)
-static char s_profile[40]; /* "/USERS/BOB"; "": the real folders */
+// profiles
+static char s_profile[40];
 
 void fs_set_profile(const char *dir) {
     strlcpy(s_profile, dir ? dir : "", sizeof(s_profile));
 }
 const char *fs_profile(void) { return s_profile; }
 
-/* "/DESKTOP..." and "/PREFS..." (or "/HDA/..."): the profile's, in buf */
+/* "/DESKTOP..." and "/PREFS..." (or "/HDA/...") */
 static const char *profile_map(const char *path, char *buf, int sz) {
     static const char *const ALIAS[2] = {"DESKTOP", "PREFS"};
     if (!s_profile[0] || !path || path[0] != '/')
@@ -1286,9 +1500,9 @@ void fs_usage_invalidate(uint8_t drive_id) {
         s_usage_valid[drive_id] = false;
 }
 
-/* One read per FAT sector (fat_get would re-read a sector per cluster). */
+/* One read per FAT sector */
 static bool count_used_clusters(fat_vol_t *v, uint8_t d, uint32_t *out) {
-    uint8_t buf[1024]; /* two sectors: a FAT12 entry may straddle them */
+    uint8_t buf[1024];
     uint32_t loaded = 0xFFFFFFFFu, used = 0;
     uint32_t fat_secs = v->bpb.sectors_per_fat;
     for (uint32_t c = 2; c < v->cluster_count + 2; c++) {
@@ -1321,11 +1535,11 @@ bool fs_get_usage_drive(uint8_t drive_id, uint32_t *total_bytes,
                         uint32_t *used_bytes) {
     if (drive_id >= DRIVE_COUNT || !g_drives[drive_id].mounted)
         return false;
-    if (drive_id == DRIVE_CD0) { /* a CD is full */
+    if (drive_id == DRIVE_CD0) { /* CD is full */
         *total_bytes = *used_bytes = iso_size_bytes();
         return true;
     }
-    if (drive_id == DRIVE_NET0) /* (FTP doesn't say) */
+    if (drive_id == DRIVE_NET0)
         return false;
     fat_vol_t *v = &g_drives[drive_id];
     *total_bytes = (v->bpb.total_sectors_32 ? v->bpb.total_sectors_32
@@ -1375,9 +1589,6 @@ void fs_make_83(const char *filename, char *out83) {
     }
 }
 
-/* Walk path to its last part. out_name83 is that file's 8.3 name if it
- * exists, else the one it would get (its alias, for a long name); leaf is
- * the last part as typed (trimmed). */
 static bool resolve_ex(const char *path, uint8_t *out_drive,
                        uint16_t *out_parent_cluster, char out_name83[12],
                        char leaf[FS_NAME_SZ], bool *exists) {
@@ -1433,7 +1644,6 @@ static bool resolve_ex(const char *path, uint8_t *out_drive,
             return make_alias(cur_drive, cur_cluster, leaf, out_name83);
         }
 
-        // Handle drive-prefix components
         if (cur_drive == DRIVE_HDA && cur_cluster == 0) {
             if (strcmp(component, "HDA") == 0)
                 continue;
@@ -1534,7 +1744,6 @@ bool fs_chdir(const char *path) {
         }
     }
 
-    /* the path that went in is checked; only now change the context */
     dir_context.drive_id = target_drive;
     dir_context.current_cluster = entry.cluster_lo;
     if (top == 0) {
@@ -1668,7 +1877,7 @@ bool fs_is_dir_empty(uint8_t drive_id, uint16_t cluster) {
                 if (first == DIR_ENTRY_FREE || first == '.')
                     continue;
                 if ((entries[i].attr & 0x3F) == ATTR_LFN)
-                    continue; /* a stray long name: no file */
+                    continue;
                 return false;
             }
         }
@@ -1745,7 +1954,7 @@ bool fs_create(const char *path, fat_file_t *f) {
     char name83[12], leaf[FS_NAME_SZ];
     bool ex;
     if (!resolve_ex(path, &drive_id, &dir_cluster, name83, leaf, &ex) || ex ||
-        drive_id == DRIVE_CD0) /* read only */
+        drive_id == DRIVE_CD0)
         return false;
     if (drive_id == DRIVE_NET0)
         return netfs_create(f, dir_cluster, leaf);
@@ -1773,9 +1982,6 @@ bool fs_create(const char *path, fat_file_t *f) {
     return true;
 }
 
-/* n sectors done from cur_cluster's sector `first` (sector_run): the
- * offset on, and cur_cluster on the cluster of the last byte (at a cluster's
- * end it stays there: the next read or write moves on, as for one sector) */
 static void run_done(fat_file_t *f, uint32_t n, uint32_t first, fat_vol_t *v) {
     f->cur_offset += n * 512;
     f->cur_cluster = (uint16_t)(f->cur_cluster +
@@ -1814,7 +2020,6 @@ int fs_read(fat_file_t *f, void *buf, int len) {
             break;
         lba += sector_in_cluster;
 
-        /* whole sectors wanted: straight in, several in one command */
         uint32_t whole = (uint32_t)len < filesize - f->cur_offset
                              ? (uint32_t)len / 512
                              : (filesize - f->cur_offset) / 512;
@@ -1850,9 +2055,6 @@ int fs_read(fat_file_t *f, void *buf, int len) {
     return total;
 }
 
-/* No EOC rewrite here: fat_alloc() already marks every new cluster EOC.
- * Forcing EOC at the current cluster truncated (and leaked) the rest of the
- * chain whenever an existing file was overwritten from the start. */
 static int done_write(fat_file_t *f, int total, fat_vol_t *v) {
     (void)v;
     if (total >= 0) {
@@ -1864,7 +2066,6 @@ static int done_write(fat_file_t *f, int total, fat_vol_t *v) {
 
 static int write_fat_file(fat_file_t *f, const void *buf, int len);
 
-/* the FAT's changes written once, at the end (fat_batch_begin) */
 int fs_write(fat_file_t *f, const void *buf, int len) {
     if (!f->open || f->drive_id == DRIVE_CD0)
         return -1;
@@ -1886,8 +2087,6 @@ static int write_fat_file(fat_file_t *f, const void *buf, int len) {
         if (f->cur_offset > 0 && f->cur_offset % cluster_bytes == 0) {
             uint16_t next = fat_get(f->drive_id, f->cur_cluster);
             if (vol_is_eoc(v, next) || next == 0) {
-                /* (file data: no need to zero it first, the data goes
-                 * there; what is past the end of the file is never read) */
                 uint16_t new_cluster = fat_alloc(f->drive_id);
                 if (new_cluster == 0) {
                     return done_write(f, -1, v);
@@ -1916,8 +2115,6 @@ static int write_fat_file(fat_file_t *f, const void *buf, int len) {
         uint32_t lba =
             fat_cluster_to_lba(f->drive_id, f->cur_cluster) + sector_in_cluster;
 
-        /* whole sectors: straight from the caller, several in one command
-         * (into clusters the file has already; new ones come one by one) */
         if (offset_in_sector == 0 && len >= 1024) {
             int n = sector_run(f->drive_id, f->cur_cluster, sector_in_cluster,
                                (uint32_t)len / 512);
@@ -1966,7 +2163,7 @@ bool fs_seek(fat_file_t *f, uint32_t offset) {
         return false;
     if (f->drive_id == DRIVE_NET0)
         return netfs_seek(f, offset);
-    if (f->drive_id == DRIVE_CD0) { /* one piece: just the place */
+    if (f->drive_id == DRIVE_CD0) {
         f->cur_offset = offset;
         return true;
     }
@@ -1974,9 +2171,7 @@ bool fs_seek(fat_file_t *f, uint32_t offset) {
     f->cur_offset = offset;
     f->cur_cluster = f->entry.cluster_lo;
     uint32_t cluster_bytes = v->bpb.sectors_per_cluster * 512;
-    /* read/write keep cur_cluster on the PREVIOUS cluster at an exact
-     * boundary and advance on the next access; seek the same way, or the
-     * next read/write skips a whole cluster. */
+
     uint32_t clusters_to_skip = offset ? (offset - 1) / cluster_bytes : 0;
     for (uint32_t i = 0; i < clusters_to_skip; i++) {
         if (!vol_cluster_active(v, f->cur_cluster))
@@ -1995,7 +2190,7 @@ int fs_tell(fat_file_t *f) {
 bool fs_close(fat_file_t *f) {
     if (!f->open)
         return false;
-    if (f->drive_id == DRIVE_CD0) { /* nothing to write back */
+    if (f->drive_id == DRIVE_CD0) {
         f->open = false;
         return true;
     }
@@ -2014,6 +2209,7 @@ bool fs_close(fat_file_t *f) {
     f->open = false;
     return true;
 }
+
 /* a new, empty folder called name in dir_cluster */
 static bool mkdir_in(uint8_t drive_id, uint16_t dir_cluster, const char *name,
                      uint16_t *out_cluster) {
@@ -2064,9 +2260,7 @@ bool fs_mkdir(const char *path) {
     return mkdir_in(drive_id, dir_cluster, leaf, NULL);
 }
 
-/* Rename the entry name83 in a folder to new_name. The 8.3 entry stays put
- * when the new name fits 8.3; a long name needs free slots before it, so
- * the entry moves (to a new run of slots) then. */
+/* Rename the entry name83 in a folder to new_name */
 static bool rename_in(uint8_t drive_id, uint16_t dir_cluster,
                       const char *name83, const char *new_name) {
     char t[FS_NAME_SZ];
@@ -2084,7 +2278,7 @@ static bool rename_in(uint8_t drive_id, uint16_t dir_cluster,
     dir_entry_t other;
     if (lookup(drive_id, dir_cluster, t, &other, NULL, &olba, &oidx) &&
         !(olba == lba && oidx == idx))
-        return false; /* another file has that name */
+        return false;
 
     g_fs_rev++;
     if (drive_id == DRIVE_NET0)
@@ -2093,22 +2287,20 @@ static bool rename_in(uint8_t drive_id, uint16_t dir_cluster,
         return false;
     uint8_t cf;
     bool lfn = needs_lfn(t, &cf);
-    lfn_clear(drive_id, dir_cluster, name83); /* the old long name goes */
+    lfn_clear(drive_id, dir_cluster, name83);
 
     if (!lfn) {
         uint8_t buf[512];
         if (!fs_read_sector(drive_id, lba, buf))
             return false;
         dir_entry_t *d = &((dir_entry_t *)buf)[idx];
-        fs_make_83(t, (char *)d->name); /* writes 11 + a 0 into attr... */
-        d->attr = e.attr;               /* ...so put attr back */
+        fs_make_83(t, (char *)d->name);
+        d->attr = e.attr;
         d->reserved =
             (uint8_t)((d->reserved & ~(CASE_LOWER_BASE | CASE_LOWER_EXT)) | cf);
         return fs_write_sector(drive_id, lba, buf);
     }
 
-    /* free the old slot first so the new run may use it; if there's no
-     * room, put the entry back (without its long name) */
     if (!free_slot(drive_id, lba, idx))
         return false;
     dir_entry_t ne = e;
@@ -2211,7 +2403,7 @@ bool fs_rm_rf(const char *path) {
         return netfs_rmdir(dir_cluster, name83, true);
     if (drive_id == DRIVE_CD0)
         return false;
-    /* frees the folder's own clusters too: the slot then just goes */
+
     fs_wipe_cluster(drive_id, entry.cluster_lo);
     lfn_clear(drive_id, dir_cluster, name83);
     uint32_t lba;
@@ -2221,10 +2413,8 @@ bool fs_rm_rf(const char *path) {
     return free_slot(drive_id, lba, idx);
 }
 
-/* a new file called name in dst_dir_cluster, with src's contents */
-/* the bytes of src into dst, then dst closed */
 static bool copy_bytes(fat_file_t *src, fat_file_t *dst) {
-    uint8_t buf[1024]; /* (not static: NET0 waits, another task may copy) */
+    uint8_t buf[1024];
     int n;
     bool ok = true;
     while (ok && (n = fs_read(src, buf, sizeof(buf))) > 0)
@@ -2235,7 +2425,7 @@ static bool copy_bytes(fat_file_t *src, fat_file_t *dst) {
 static bool copy_file_to(fat_file_t *src, uint8_t dst_drive,
                          uint16_t dst_dir_cluster, const char *name) {
     fs_seek(src, 0);
-    if (dst_drive == DRIVE_NET0) { /* an upload */
+    if (dst_drive == DRIVE_NET0) {
         fat_file_t dst;
         return netfs_create(&dst, dst_dir_cluster, name) &&
                copy_bytes(src, &dst);
@@ -2347,16 +2537,14 @@ bool fs_copy_file(const char *src_path, const char *dst_path) {
               !ex && copy_file_to(&src, dst_drive, dst_dir, leaf);
     if (src.drive_id == DRIVE_NET0)
         fs_close(&src);
-    src.open = false; /* read only: nothing to write back */
+    src.open = false; // read only
     return ok;
 }
 
-/* the same-disk part of a move: the entry goes to the other folder under
- * its new name; the data stays where it is */
 static bool move_entry(uint8_t drive, uint16_t src_dir, const char *src83,
                        uint16_t dst_dir, const char *dst_name,
                        dir_entry_t *moved) {
-    if (drive == DRIVE_NET0) /* (RNFR, RNTO) */
+    if (drive == DRIVE_NET0)
         return netfs_rename(src_dir, src83, dst_dir, dst_name);
     dir_entry_t e;
     uint32_t lba, nlba;
@@ -2464,7 +2652,6 @@ bool fs_move_dir(const char *src_path, const char *dst_path) {
         return false;
 
     if (src_drive == dst_drive) {
-        /* not into itself or a folder inside it */
         uint16_t c = dst_dir;
         for (int guard = 0; c != 0 && guard < 256; guard++) {
             if (c == src_entry.cluster_lo)
@@ -2477,7 +2664,7 @@ bool fs_move_dir(const char *src_path, const char *dst_path) {
         g_fs_rev++;
         if (!move_entry(src_drive, src_dir, src83, dst_dir, dleaf, NULL))
             return false;
-        if (src_drive == DRIVE_NET0) /* (no ".." to point elsewhere) */
+        if (src_drive == DRIVE_NET0)
             return true;
 
         uint32_t dotdot_lba =
@@ -2550,7 +2737,7 @@ bool fs_is_hidden(const char *path) {
     return (de.attr & ATTR_HIDDEN) != 0;
 }
 
-// name checks (used by the desktop, file dialogs and the shell)
+// name checks
 bool fs_name_char_ok(char c) {
     if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
         (c >= '0' && c <= '9'))
@@ -2562,9 +2749,6 @@ bool fs_name_char_ok(char c) {
     return false;
 }
 
-/* what a new name may be made of: letters, digits, the dot and
- * - _ # $ % & + = @ ! ~ ( ) [ ] { } (no spaces). Names already on a disk
- * may have more (fs_long_char_ok): they open, and keep them until renamed. */
 bool fs_new_name_char_ok(char c) {
     if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
         (c >= '0' && c <= '9'))
@@ -2572,8 +2756,7 @@ bool fs_new_name_char_ok(char c) {
     return c && strchr(".-_#$%&+=@!~()[]{}", c) != NULL;
 }
 
-/* a name typed by the user: up to FS_NAME_MAX characters of
- * fs_new_name_char_ok, more than one dot allowed */
+/* a name typed by the user */
 bool fs_validate_name(const char *n, bool is_dir, const char **err) {
     (void)is_dir;
     char t[FS_NAME_SZ];

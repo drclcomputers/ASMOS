@@ -18,7 +18,7 @@
 #include "ui/uifont.h"
 
 #define FF_DEFAULT_W 300
-#define TREE_W 78 /* folder tree pane */
+#define TREE_W 78
 #define FF_DEFAULT_H 160
 #define FF_DEFAULT_X 40
 #define FF_DEFAULT_Y 20
@@ -43,28 +43,34 @@ typedef struct {
     const char *vpath;
     const char *label;
     uint8_t drive_id;
-    uint8_t kind; /* VD_ */
+    uint8_t kind;
 } vdrive_t;
 
 static const vdrive_t k_vdrives[] = {
     {"/HDA", "HDA", DRIVE_HDA, VD_HDD},
     {"/HDB", "HDB", DRIVE_HDB, VD_HDD},
+    {"/HDC", "HDC", DRIVE_HDC, VD_HDD},
+    {"/HDD", "HDD", DRIVE_HDD, VD_HDD},
+    {"/HDE", "HDE", DRIVE_HDE, VD_HDD},
+    {"/HDF", "HDF", DRIVE_HDF, VD_HDD},
+    {"/HDG", "HDG", DRIVE_HDG, VD_HDD},
+    {"/HDH", "HDH", DRIVE_HDH, VD_HDD},
     {"/FDD0", "FDD0", DRIVE_FDD0, VD_FDD},
     {"/FDD1", "FDD1", DRIVE_FDD1, VD_FDD},
     {"/CD0", "CD0", DRIVE_CD0, VD_CD},
-    {"/NET0", "NET0", DRIVE_NET0, VD_NET}, /* (once connected) */
+    {"/NET0", "NET0", DRIVE_NET0, VD_NET},
 };
 #define VDRIVE_COUNT ((int)(sizeof(k_vdrives) / sizeof(k_vdrives[0])))
 
 // Item
 typedef struct {
     dir_entry_t entry;
-    char name[FS_NAME_SZ]; /* its long name, if it has one */
+    char name[FS_NAME_SZ];
     bool is_dotdot;
     bool is_vdrive;
     uint8_t vdrive_id;
     char vdrive_path[12];
-    uint8_t vdrive_kind; /* VD_ */
+    uint8_t vdrive_kind;
     int icon_x, icon_y;
     bool selected;
     bool dragging;
@@ -75,16 +81,16 @@ typedef struct {
 
 // Instance
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *back, *fwd, *up, *home, *desk, *path_edit, *view, *sb, *status_lbl;
-    control *tree; /* folder tree pane (View > Folder Tree) */
+    control *tree; /* folder tree pane */
     bool tree_shown;
-    char tree_at[FS_PATH_SZ]; /* path the tree selection was last synced to */
+    char tree_at[FS_PATH_SZ];
 
     uint16_t dir_cluster;
     char path[FS_PATH_SZ];
     uint8_t drive_id;
-    uint8_t mount_gen[DRIVE_COUNT]; /* g_mount_gen as last seen */
+    uint8_t mount_gen[DRIVE_COUNT];
     bool at_vroot;
 
     ff_item_t items[MAX_ENTRIES];
@@ -101,7 +107,7 @@ typedef struct {
     int press_idx; /* item under the last mouse-down */
     int press_x, press_y;
 
-    char status[48]; /* transient message; empty = item count */
+    char status[48];
 
     int scroll_y;
     int content_h_total;
@@ -129,8 +135,6 @@ static void ff_navigate_internal(ff_inst_t *s, uint16_t cluster,
                                  const char *path, uint8_t drive_id);
 
 // Path/drive helpers
-/* the root of everything is "/" inside; on screen it's "Drives", and
- * typing "Drives" in the path box goes there too */
 static bool is_vroot_path(const char *path) {
     if (path[0] == '/' && path[1] == '\0')
         return true;
@@ -147,8 +151,7 @@ static const char *shown_path(const ff_inst_t *s) {
     return fo_is_trash(s->path) ? "Trash" : s->path;
 }
 
-/* a drive with a disk in it, or a floppy drive (empty or not: opening it
- * reads the disk) */
+/* a drive with a disk in it, or a floppy drive */
 static bool vdrive_shown(const vdrive_t *v) {
     return fs_drive_mounted(v->drive_id) ||
            (v->kind == VD_FDD &&
@@ -216,7 +219,7 @@ static bool resolve_dir(const char *path, uint8_t *out_drive,
             ptr++;
         }
         component[ci] = '\0';
-        dir_entry_t de; /* by its long or its 8.3 name */
+        dir_entry_t de;
         if (!fs_find_name(drive, cluster, component, &de))
             return false;
         if (!(de.attr & ATTR_DIRECTORY))
@@ -366,7 +369,7 @@ static bool item_is_app(const ff_item_t *it) {
 }
 
 static void ff_reload(ff_inst_t *s) {
-    wm_invalidate(s->win); /* the icons change (lazy redraw) */
+    wm_invalidate(s->win);
     s->item_count = 0;
     if (s->at_vroot) {
         for (int i = 0; i < VDRIVE_COUNT; i++) {
@@ -404,7 +407,6 @@ static void ff_reload(ff_inst_t *s) {
         }
     }
 
-    /* the folder's entries: room for them only while they are read */
     dir_entry_t *raw = kmalloc(MAX_ENTRIES * sizeof(dir_entry_t));
     char (*names)[FS_NAME_SZ] = kmalloc(MAX_ENTRIES * FS_NAME_SZ);
     int count = 0;
@@ -437,7 +439,6 @@ static void ff_reload(ff_inst_t *s) {
     ff_sync(s);
 }
 
-/* Drives appeared/disappeared: every window and the desktop. */
 static void ff_refresh_all(void) {
     for (int i = 0; i < MAX_RUNNING_APPS; i++) {
         app_instance_t *a = &running_apps[i];
@@ -465,11 +466,11 @@ void ff_dir_changed_pub(const char *dir) {
         fo_norm(fs->path, have, sizeof(have));
         if (!strcmp(want, have))
             ff_reload(fs);
-        tree_refresh_dir(fs, dir); /* folder pane may show `dir` */
+        tree_refresh_dir(fs, dir);
     }
 }
 
-// Navigation (internal)
+// Navigation
 static void ff_go_vroot_internal(ff_inst_t *s) {
     s->filter[0] = 0;
     s->at_vroot = true;
@@ -540,8 +541,6 @@ void ff_open_dir_pub(uint16_t cluster, const char *path) {
 
 static void ff_select(ff_inst_t *s, int idx);
 
-/* in the FileF window in front (just opened at its folder): the item of
- * that name selected; false: not there */
 bool ff_select_name_pub(const char *name) {
     ff_inst_t *s = active_finder();
     for (int i = 0; !s && i < MAX_RUNNING_APPS; i++)
@@ -561,7 +560,6 @@ bool ff_select_name_pub(const char *name) {
 }
 
 // Drawing
-/* base: content origin, already offset by scroll; clipped by the view */
 static void ff_draw_item(ff_inst_t *s, int i, int base_x, int base_y) {
     ff_item_t *it = &s->items[i];
     int ax = base_x + it->icon_x + (ICON_CELL_W - ICON_W) / 2;
@@ -604,8 +602,6 @@ static void ff_draw_item(ff_inst_t *s, int i, int base_x, int base_y) {
          g_clipboard.is_cut && strcmp(g_clipboard.name, it->name) == 0 &&
          strcmp(g_clipboard.src_path, s->path) == 0);
 
-    /* the name fits the cell, cut with "..."; the selected one is shown
-     * whole (drawn last, over its neighbours: paint_view) */
     int font = UI_FONT_SMALL;
     int room = it->selected && s->view ? s->view->aw - 6 : ICON_CELL_W - 2;
     char lab[FS_NAME_SZ + 4];
@@ -620,7 +616,7 @@ static void ff_draw_item(ff_inst_t *s, int i, int base_x, int base_y) {
     int lw = text_width(lab, font);
     int lx = ax + ICON_W / 2 - lw / 2;
     int ly = ay + ICON_H + 1;
-    if (s->view && lw < s->view->aw - 4) { /* keep it inside the view */
+    if (s->view && lw < s->view->aw - 4) {
         int left = s->view->ax + 3, right = s->view->ax + s->view->aw - 3;
         if (s->drag_idx != i) {
             if (lx < left)
@@ -662,12 +658,11 @@ static int ff_hit(ff_inst_t *s, int mx, int my) {
 
 static ff_inst_t *ff_find_target(int mx, int my, ff_inst_t *exclude);
 
-/* For the desktop: folder shown by the FileF window under (mx, my). */
 bool ff_folder_at(int mx, int my, char *out, int sz) {
     ff_inst_t *t = ff_find_target(mx, my, NULL);
     if (!t)
         return false;
-    /* only if that window is the one on top at this point */
+
     for (int i = win_count - 1; i >= 0; i--) {
         window *w = win_stack[i];
         if (w->visible && !w->minimized && mx >= w->x && mx < w->x + w->w &&
@@ -740,7 +735,6 @@ static void item_fspath(ff_inst_t *s, const char *name, char *out, int sz) {
     }
 }
 
-/* Index of the first selected real entry (not "..", not a drive), or -1. */
 static int ff_selected_file(const ff_inst_t *s) {
     for (int i = 0; i < s->item_count; i++)
         if (s->items[i].selected && !s->items[i].is_dotdot &&
@@ -761,7 +755,7 @@ static void ff_select(ff_inst_t *s, int idx) {
         s->items[i].selected = (i == idx);
     if (idx < 0)
         return;
-    /* keep it visible */
+
     int top = s->items[idx].icon_y, bot = top + ICON_CELL_H,
         vh = content_view_h(s);
     if (top < s->scroll_y)
@@ -774,8 +768,7 @@ static void ff_select(ff_inst_t *s, int idx) {
 
 static void tree_sync(ff_inst_t *s);
 
-/* Status, path box, nav buttons, scrollbar and folder tree follow the
- * state. */
+/* Status, path box, nav buttons, scrollbar and folder tree sync */
 static void ff_sync(ff_inst_t *s) {
     if (!s->view)
         return;
@@ -825,7 +818,7 @@ static void ff_go_up(ff_inst_t *s) {
             ff_open_item(s, i);
             return;
         }
-    ff_go_vroot(s); /* at a drive root */
+    ff_go_vroot(s);
 }
 
 static void ff_go_desktop(ff_inst_t *s) {
@@ -839,9 +832,7 @@ static void ff_go_desktop(ff_inst_t *s) {
         ff_go_vroot(s);
 }
 
-// File operations: all through ui/fileops (shared with the desktop) ─
-
-/* Full path of the selected real item; false (and a status) if none. */
+// File operations
 static bool sel_path(ff_inst_t *s, char *out, int sz) {
     int sel = s->at_vroot ? -1 : ff_selected_file(s);
     if (sel < 0) {
@@ -879,7 +870,7 @@ static void menu_delete(void) {
         fo_ask_delete(s->win, p, op_done, s);
 }
 
-/* Compress: the selected item, else the folder shown */
+/* Compress*/
 static void menu_compress(void) {
     ff_inst_t *s = active_finder();
     if (!s)
@@ -1020,7 +1011,6 @@ static void menu_close(void) {
         os_close_own_instance(s->win);
 }
 
-/* the selected floppy drive, or the one shown, or the one with a disk */
 static void menu_eject_fdd(void) {
     ff_inst_t *s = active_finder();
     if (!s)
@@ -1053,13 +1043,13 @@ static void menu_eject_cd(void) {
     ff_inst_t *s = active_finder();
     bool out = cd_eject();
     fs_unmount(DRIVE_CD0);
-    desktop_cd_links(); /* its apps go */
+    desktop_cd_links();
     ff_refresh_all();
     if (s)
         strcpy(s->status, out ? "CD ejected." : "The CD drive did not open.");
 }
 
-/* /NET0 came: the window that asked shows it */
+/* /NET0 */
 static void net_connected(void) {
     ff_refresh_all();
     ff_inst_t *s = active_finder();
@@ -1094,8 +1084,6 @@ static bool over_desktop(int mx, int my) {
     return true;
 }
 
-/* Drop item `idx` of `src` into folder `dst_dir` (another FileF window or
- * the desktop). */
 static void ff_drop_into(ff_inst_t *src, int idx, const char *dst_dir) {
     ff_item_t *it = &src->items[idx];
     if (it->is_dotdot || it->is_vdrive)
@@ -1112,7 +1100,7 @@ static void ff_open_item(ff_inst_t *s, int idx) {
     ff_item_t *it = &s->items[idx];
     if (it->is_vdrive) {
         if (!fs_drive_mounted(it->vdrive_id) && it->vdrive_kind == VD_FDD &&
-            fdd_insert(it->vdrive_id)) /* an empty-looking drive: read it */
+            fdd_insert(it->vdrive_id))
             ff_refresh_all();
         if (fs_drive_mounted(it->vdrive_id))
             ff_navigate(s, 0, it->vdrive_path, it->vdrive_id);
@@ -1152,7 +1140,6 @@ static void ff_open_item(ff_inst_t *s, int idx) {
         else
             ff_open_dir_pub(child_cluster, child_logical);
     } else {
-        /* files and apps: same rules as the desktop */
         char fspath[FS_PATH_SZ];
         item_fspath(s, it->name, fspath, sizeof(fspath));
         fo_open(s->win, fspath);
@@ -1163,7 +1150,7 @@ static void ff_open_item(ff_inst_t *s, int idx) {
 static void paint_view(control *c, int x, int y, int w, int h) {
     ff_inst_t *s = c->user;
     (void)h;
-    if (w != s->last_view_w) { /* window resized */
+    if (w != s->last_view_w) {
         s->last_view_w = w;
         ff_layout(s);
         ff_sync(s);
@@ -1172,7 +1159,7 @@ static void paint_view(control *c, int x, int y, int w, int h) {
     for (int i = 0; i < s->item_count; i++)
         if (!s->items[i].dragging) {
             if (s->items[i].selected && sel < 0)
-                sel = i; /* last: its whole name covers the neighbours */
+                sel = i;
             else
                 ff_draw_item(s, i, x, y - s->scroll_y);
         }
@@ -1180,7 +1167,7 @@ static void paint_view(control *c, int x, int y, int w, int h) {
         ff_draw_item(s, sel, x, y - s->scroll_y);
 }
 
-/* Dragged icon follows the pointer over every window and the desktop. */
+/* Dragged icon follows the pointer over every window and the desktop */
 static void draw_drag_ghost(void *user) {
     ff_inst_t *s = user;
     if (s->drag_idx < 0)
@@ -1202,7 +1189,7 @@ static void view_drop(ff_inst_t *s) {
         ff_inst_t *dst = ff_find_target(mouse.x, mouse.y, s);
         if (dst) {
             s->items[idx].dragging = false;
-            ff_drop_into(s, idx, dst->path); /* both windows reload */
+            ff_drop_into(s, idx, dst->path);
             return;
         }
         if (over_desktop(mouse.x, mouse.y)) {
@@ -1215,7 +1202,7 @@ static void view_drop(ff_inst_t *s) {
     ff_layout(s);
 }
 
-/* Typing filters the icons: letters add, Backspace removes, Esc clears. */
+/* Typing filters the files */
 static void set_filter(ff_inst_t *s, const char *f) {
     strncpy(s->filter, f, sizeof(s->filter) - 1);
     s->filter[sizeof(s->filter) - 1] = 0;
@@ -1295,7 +1282,6 @@ static void view_key(ff_inst_t *s) {
 }
 
 // Context menus
-
 static void ctx_open(void) {
     ff_inst_t *s = active_finder();
     int sel = s ? ff_selected(s) : -1;
@@ -1303,7 +1289,6 @@ static void ctx_open(void) {
         ff_open_item(s, sel);
 }
 
-/* Paste into the folder that was right-clicked, else the current one. */
 static void ctx_paste_into(void) {
     ff_inst_t *s = active_finder();
     char p[FS_PATH_SZ];
@@ -1340,7 +1325,7 @@ static void view_context_menu(ff_inst_t *s, control *c) {
     int hit;
     if (ctl_menu_from_key()) {
         hit = ff_selected(s);
-        if (hit >= 0) { /* show it by the item */
+        if (hit >= 0) {
             c->mx = 2 + s->items[hit].icon_x + ICON_CELL_W / 2;
             c->my = 2 + s->items[hit].icon_y - s->scroll_y + ICON_H;
         }
@@ -1350,7 +1335,7 @@ static void view_context_menu(ff_inst_t *s, control *c) {
     }
     menu *m = popup_menu();
     ff_item_t *it = hit >= 0 ? &s->items[hit] : NULL;
-    if (fo_is_trash(s->path) && !(it && it->is_dotdot)) { /* in the Trash */
+    if (fo_is_trash(s->path) && !(it && it->is_dotdot)) {
         if (it) {
             menu_add_item(m, "Put Back", ctx_put_back);
             menu_add_item(m, "Delete Now...", menu_delete);
@@ -1518,19 +1503,15 @@ static void on_path(control *c, int ev) {
 }
 
 // Folder tree pane
-
-/* "/HDA/A/B" for a node: drive label at the root, then folder names. */
 static void tree_fill_roots(ff_inst_t *s) {
     tree_clear(s->tree);
-    s->tree_at[0] = 0; /* re-sync */
+    s->tree_at[0] = 0;
     for (int i = 0; i < VDRIVE_COUNT; i++)
         if (fs_drive_mounted(k_vdrives[i].drive_id))
             tree_add(s->tree, -1, k_vdrives[i].label, k_vdrives[i].drive_id,
                      true);
 }
 
-/* Called on every ff_sync (often): only does work when the folder shown
- * changed, as finding a path may read directories. */
 static void tree_sync(ff_inst_t *s) {
     if (!s->tree || !s->tree_shown || !strcmp(s->tree_at, s->path))
         return;
@@ -1608,8 +1589,7 @@ static void set_tree_shown(ff_inst_t *s, bool on) {
     s->tree_shown = on;
     ctl_show(s->tree, on);
     int vx = on ? 2 + TREE_W + 2 : 2;
-    /* current place and height (y/h from creation are relative to the
-     * window's size back then) */
+
     ctl_move(s->view, vx, s->view->ay - wy, cw - 12 - vx + 2, s->view->ah);
     if (on) {
         tree_fill_roots(s);
@@ -1617,7 +1597,7 @@ static void set_tree_shown(ff_inst_t *s, bool on) {
     } else if (s->win->focus == s->tree) {
         ctl_focus(s->view);
     }
-    s->last_view_w = -1; /* relayout icons */
+    s->last_view_w = -1;
 }
 
 static void menu_toggle_tree(void) {
@@ -1638,7 +1618,7 @@ static void ff_init(void *state) {
                         AW_RESIZABLE);
     if (!s->win)
         return;
-    s->win->lazy_custom = true; /* icons change in handlers and ff_reload */
+    s->win->lazy_custom = true;
     window *w = s->win;
     int wx, wy, cw, ch;
     win_client_rect(w, &wx, &wy, &cw, &ch);

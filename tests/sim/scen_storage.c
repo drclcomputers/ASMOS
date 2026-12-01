@@ -115,7 +115,7 @@ int scen_storage(const char *name) {
             window *win;
             control *drive, *size, *label, *quick, *start, *bar, *msg;
             int sizes[6], nsizes;
-            uint8_t ids[3];
+            uint8_t ids[2 + 8];
             int nids;
             bool running;
         } fs_t;
@@ -195,7 +195,7 @@ int scen_storage(const char *name) {
             window *win;
             control *drive, *size, *label, *quick, *start, *bar, *msg;
             int sizes[6], nsizes;
-            uint8_t ids[3];
+            uint8_t ids[2 + 8];
             int nids;
             bool running;
         } fs_t;
@@ -206,10 +206,10 @@ int scen_storage(const char *name) {
         snprintf(b, sizeof b, "    drives: %d (%s ...)\n", st->nids,
                  list_get(st->drive, 0));
         wr(1, b);
-        T("FDD0 and HDB listed, not HDA",
-          st->nids == 2 && st->ids[0] == DRIVE_FDD0 &&
-              st->ids[1] == DRIVE_HDB && !hda &&
-              !strcmp(list_get(st->drive, 0), "FDD0"));
+        T("FDD0 and Disk 2 listed, not ASMOS's disk",
+          st->nids == 2 && st->ids[0] == DRIVE_FDD0 && st->ids[1] == 0x81 &&
+              !hda && !strcmp(list_get(st->drive, 0), "FDD0") &&
+              !strcmp(list_get(st->drive, 1), "Disk 2"));
         ctl_set_value(st->drive, 1);
         st->drive->handler(st->drive, EV_CHANGE);
         sim_frames(2);
@@ -250,9 +250,9 @@ int scen_storage(const char *name) {
         a = sim_launch("FORMAT");
         sim_frames(5);
         st = a->state;
-        T("no floppy drive: only HDB",
-          st->nids == 1 && st->ids[0] == DRIVE_HDB &&
-              !strcmp(list_get(st->drive, 0), "HDB"));
+        T("no floppy drive: only Disk 2",
+          st->nids == 1 && st->ids[0] == 0x81 &&
+              !strcmp(list_get(st->drive, 0), "Disk 2"));
         static char o[512];
         extern int cli_execute_command(const char *, char *, size_t);
         o[0] = 0;
@@ -505,7 +505,8 @@ int scen_storage(const char *name) {
         return fails;
     }
     if (!strcmp(name, "help")) {
-        /* Check /HELP folders, app-specific help, and help refresh on change. */
+        /* Check /HELP folders, app-specific help, and help refresh on change.
+         */
         int fails = 0;
         char b[300];
         dir_entry_t de;

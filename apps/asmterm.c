@@ -59,7 +59,7 @@ static char iq_pop(input_queue_t *q) {
 }
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *out, *sb, *prompt, *input;
 
     bool should_exit;

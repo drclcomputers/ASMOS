@@ -284,34 +284,79 @@ bool gpu_set_color(int i, uint8_t r, uint8_t g, uint8_t b) {
     return video_mode_colors(g_video_mode) == 256;
 }
 
-/* two IDE disks: HDA (the image) and HDB (absent unless a test adds it) */
-static uint8_t *g_dk[2];
-static uint32_t g_dk_sectors[2];
+/* four IDE disks: unit 0 (the image), the others absent unless a test adds
+ * them (sim_disk_blank) */
+#define SIM_DISKS 4
+static uint8_t *g_dk[SIM_DISKS];
+static uint32_t g_dk_sectors[SIM_DISKS];
 #define g_disk g_dk[0]
 #define g_disk_sectors g_dk_sectors[0]
-static ata_disk_t g_dk_info[2];
+static ata_disk_t g_dk_info[SIM_DISKS];
 const char *g_sim_model_a = "SIM DISK A";
 const ata_disk_t *ata_unit(uint8_t u) {
-    if (u > 1 || !g_dk_sectors[u])
+    if (u >= SIM_DISKS || !g_dk_sectors[u])
         return NULL;
     g_dk_info[u].present = true;
     g_dk_info[u].lba = true;
     g_dk_info[u].sectors = g_dk_sectors[u];
+    g_dk_info[u].channel = u / 2;
+    g_dk_info[u].slave = u % 2;
     extern const char *g_sim_model_a;
+    static const char *const M[SIM_DISKS] = {NULL, "SIM DISK B", "SIM DISK C",
+                                             "SIM DISK D"};
     if (!g_dk_info[u].model[0])
-        strcpy(g_dk_info[u].model, u ? "SIM DISK B" : g_sim_model_a);
+        strcpy(g_dk_info[u].model, u ? M[u] : g_sim_model_a);
     return &g_dk_info[u];
 }
+int ata_unit_count(void) {
+    int n = 0;
+    for (int u = 0; u < SIM_DISKS; u++)
+        if (g_dk_sectors[u])
+            n = u + 1;
+    return n;
+}
+const char *ata_place_name(const ata_disk_t *d) {
+    static const char *const IDE[4] = {"primary master", "primary slave",
+                                       "secondary master", "secondary slave"};
+    return d ? IDE[(d->channel & 1) * 2 + (d->slave & 1)] : "";
+}
 int g_ata_writes, g_ata_reads;
+/* tests: sectors that can't be read (ScanDisk's surface scan) */
+static struct {
+    uint8_t unit;
+    uint32_t lba;
+} s_bad[8];
+static int s_nbad;
+/* tests: a power cut after n more writes (-1: none) */
+int g_sim_write_limit = -1;
+static bool cut(void) {
+    if (g_sim_write_limit == 0)
+        return true;
+    if (g_sim_write_limit > 0)
+        g_sim_write_limit--;
+    return false;
+}
+uint8_t *sim_disk_data(int u) { return g_dk[u]; }
+void sim_disk_bad(int u, uint32_t lba) {
+    if (u < 0) {
+        s_nbad = 0;
+        return;
+    }
+    if (s_nbad < 8)
+        s_bad[s_nbad].unit = (uint8_t)u, s_bad[s_nbad++].lba = lba;
+}
 bool ata_read_sector(uint8_t d, uint32_t lba, void *b) {
-    if (d > 1 || lba >= g_dk_sectors[d])
+    if (d >= SIM_DISKS || lba >= g_dk_sectors[d])
         return false;
+    for (int i = 0; i < s_nbad; i++)
+        if (s_bad[i].unit == d && s_bad[i].lba == lba)
+            return false;
     g_ata_reads++;
     memcpy(b, g_dk[d] + lba * 512, 512);
     return true;
 }
 bool ata_write_sector(uint8_t d, uint32_t lba, const void *b) {
-    if (d > 1 || lba >= g_dk_sectors[d])
+    if (d >= SIM_DISKS || lba >= g_dk_sectors[d] || cut())
         return false;
     g_ata_writes++;
     memcpy(g_dk[d] + lba * 512, b, 512);
@@ -462,15 +507,18 @@ int sim_cd_audio_state(void) {
 /* several sectors: one command (as drivers/ata.c sends them) */
 int g_ata_multi; /* of the reads and writes, how many were several */
 bool ata_read_sectors(uint8_t d, uint32_t l, uint8_t c, void *b) {
-    if (d > 1 || !c || l + c > g_dk_sectors[d])
+    if (d >= SIM_DISKS || !c || l + c > g_dk_sectors[d])
         return false;
+    for (int i = 0; i < s_nbad; i++) /* (one bad: the whole command fails) */
+        if (s_bad[i].unit == d && s_bad[i].lba >= l && s_bad[i].lba < l + c)
+            return false;
     g_ata_reads++;
     g_ata_multi += c > 1;
     memcpy(b, g_dk[d] + l * 512, (size_t)c * 512);
     return true;
 }
 bool ata_write_sectors(uint8_t d, uint32_t l, uint8_t c, const void *b) {
-    if (d > 1 || !c || l + c > g_dk_sectors[d])
+    if (d >= SIM_DISKS || !c || l + c > g_dk_sectors[d] || cut())
         return false;
     g_ata_writes++;
     g_ata_multi += c > 1;
@@ -927,6 +975,8 @@ int sim_main(int argc, char **argv) {
 
     g_dk[0] = (uint8_t *)map(0x20000000, 256 * 1024 * 1024);
     g_dk[1] = (uint8_t *)map(0x40000000, 256 * 1024 * 1024);
+    g_dk[2] = (uint8_t *)map(0x60000000, 128 * 1024 * 1024);
+    g_dk[3] = (uint8_t *)map(0x70000000, 128 * 1024 * 1024);
     uint32_t got = 0;
     if (!load_file("disk.img", g_disk, 256 * 1024 * 1024, &got)) {
         wr(2, "no disk.img\n");

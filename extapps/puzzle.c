@@ -10,9 +10,9 @@
 #define BOARD (N * TILE)
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *view, *status;
-    uint8_t t[N * N]; /* 1..15, 0 = gap */
+    uint8_t t[N * N];
     int moves, best;
     bool solved, playing;
 } puzzle_state_t;

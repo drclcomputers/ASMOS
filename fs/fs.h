@@ -78,7 +78,14 @@ typedef struct __attribute__((packed)) {
 #define DRIVE_FDD1 3
 #define DRIVE_CD0 4  /* the CD-ROM: ISO 9660, read only */
 #define DRIVE_NET0 5 /* a folder on an FTP server */
-#define DRIVE_COUNT 6
+#define DRIVE_HDC 6
+#define DRIVE_HDD 7
+#define DRIVE_HDE 8
+#define DRIVE_HDF 9
+#define DRIVE_HDG 10
+#define DRIVE_HDH 11
+#define DRIVE_COUNT 12
+#define HD_VOLUMES 8 /* HDA..HDH */
 
 typedef enum {
     FAT_TYPE_FAT12 = 12,
@@ -96,6 +103,7 @@ typedef struct {
     uint8_t drive_id;
     char label[12];
     fat_type_t fat_type;
+    uint8_t unit; /* a hard disk volume */
 } fat_vol_t;
 
 typedef struct {
@@ -123,7 +131,7 @@ typedef struct {
 
 extern const char *g_drive_paths[DRIVE_COUNT];
 
-#define VFS_MOUNT_COUNT 5
+#define VFS_MOUNT_COUNT 11
 extern vfs_mount_t g_vfs_mounts[VFS_MOUNT_COUNT];
 
 #define PROTECTED_PATH_COUNT 11
@@ -138,21 +146,17 @@ bool fs_mount(void);
 void fs_unmount(uint8_t drive_id);
 bool fs_mount_drive(uint8_t drive_id);
 extern uint32_t g_fs_rev;
-/* one count per drive, up on every mount and unmount: a window showing a
- * drive sees it was taken out, or put back with another disk */
+
 extern uint8_t g_mount_gen[DRIVE_COUNT];
 bool fs_select_drive(uint8_t drive_id);
 uint8_t fs_current_drive(void);
 const char *fs_drive_label(uint8_t drive_id);
 bool fs_drive_mounted(uint8_t drive_id);
-/* the CD drive: look whether a disc went in or out (a few times a second at
- * most); true if /CD0 came or went */
+/* the CD drive looks whether a disc went in or out */
 bool fs_cd_poll(void);
-/* a floppy taken out: unmounted (twice a second; silent). true if one
- * went; *lost: a drive whose last writes never got to it, or DRIVE_COUNT */
+/* a floppy taken out */
 bool fs_fdd_poll(uint8_t *lost);
-/* Profiles: "/DESKTOP" and "/PREFS" (also "/HDA/DESKTOP"...)
- * are that folder's DESKTOP and PREFS ("/USERS/BOB"); "": the real ones */
+/* Profiles: "/DESKTOP" and "/PREFS" */
 void fs_set_profile(const char *dir);
 const char *fs_profile(void);
 bool fs_resolve_dir(const char *path, uint8_t *out_drive,
@@ -160,7 +164,7 @@ bool fs_resolve_dir(const char *path, uint8_t *out_drive,
 bool fs_get_usage(uint32_t *total_bytes, uint32_t *used_bytes);
 bool fs_get_usage_drive(uint8_t drive_id, uint32_t *total_bytes,
                         uint32_t *used_bytes);
-/* drop the cached usage count (called whenever the FAT changes) */
+
 void fs_usage_invalidate(uint8_t drive_id);
 
 bool fs_read_sector(uint8_t drive_id, uint32_t lba, void *buf);
@@ -237,11 +241,46 @@ bool fs_set_attr(const char *path, uint8_t attr);
 #define PART_TYPE_FAT16_LBA 0x0E
 bool fs_bpb_valid(const uint8_t *sector);
 bool fs_part_is_fat(uint8_t type);
-/* the FAT partition to use in an MBR (sector 0) */
+/* the FAT partition to use in an MBR */
 bool fs_pick_partition(const uint8_t *mbr, uint32_t prefer_lba, uint32_t *lba,
                        uint32_t *sectors);
 
 void fs_set_boot_volume(uint32_t lba);
+
+/* hard disk volumes (HDA..HDH) */
+bool fs_is_hd(uint8_t drive_id);
+int fs_hd_index(uint8_t drive_id);
+uint8_t fs_hd_drive(int index);
+
+#define PART_WHOLE 0xFF
+typedef struct {
+    uint8_t type; /* the partition table's */
+    uint32_t lba; /* where it starts on the disk */
+    uint32_t sectors;
+    bool active;  /* the one the BIOS starts */
+    bool logical; /* in an extended partition */
+    int8_t slot;
+    uint8_t drive;  /* its volume (HDA..), DRIVE_COUNT: none */
+    uint32_t table; /* the sector with its entry */
+    uint8_t entry;
+} fs_part_t;
+
+/* a disk's partitions */
+int fs_list_partitions(uint8_t unit, fs_part_t *out, int max);
+bool fs_part_is_extended(uint8_t type);
+const char *fs_part_type_name(uint8_t type);
+
+/* finds the FAT volumes on every disk again, gives them HDA..HDH, mounts */
+void fs_rescan_volumes(void);
+void fs_unmount_unit(uint8_t unit); /* its volumes, before erasing it */
+
+void fs_disk_busy(int src_unit, int dst_unit, uint8_t floppies);
+void fs_volume_readonly(uint8_t drive);
+/* the volume at lba on that disk */
+uint8_t fs_hd_find(uint8_t unit, uint32_t lba);
+/* where a hard disk volume is */
+bool fs_hd_where(uint8_t drive_id, uint8_t *unit, uint32_t *lba,
+                 uint32_t *sectors);
 bool fs_is_hidden(const char *path);
 
 typedef fat_vol_t fs_fs_t;

@@ -9,7 +9,7 @@
 #include "ui/uifont.h"
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *dz, *dz_lbl, *inv[JOY_AXES];
     control *cal, *reset, *detect, *ok, *msg;
     int step;           /* 0 idle, 1 centre, 2 range */

@@ -23,7 +23,7 @@ typedef struct {
 } line_t;
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *tree, *view, *sb;
     int folders[64], nfolders;   /* the top nodes (an app each) */
     char rel[MAX_NODES][REL_SZ]; /* tree data -> its path under /HELP */

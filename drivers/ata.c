@@ -14,16 +14,17 @@
 
 typedef struct {
     uint16_t base; /* command block (0x1F0) */
-    uint16_t ctrl; /* control block (0x3F6): alt status / device control */
+    uint16_t ctrl; /* control block (0x3F6) */
 } ata_channel_t;
 
 static ata_channel_t s_chan[2] = {{0x1F0, 0x3F6}, {0x170, 0x376}};
-static ata_disk_t s_disks[ATA_MAX_DISKS]; /* channel*2 + slave, AHCI 4.. */
-static int8_t s_unit[2] = {-1, -1};       /* logical unit -> s_disks index */
+static ata_disk_t s_disks[ATA_MAX_DISKS];
+
+static int8_t s_unit[ATA_MAX_DISKS] = {-1, -1, -1, -1, -1, -1, -1, -1};
+static int s_units;
 static char s_desc[96] = "legacy ports";
 
 // low level
-
 static inline uint8_t status(const ata_channel_t *c) {
     return inb(c->base + ATA_REG_STATUS);
 }
@@ -34,12 +35,12 @@ static void delay400(const ata_channel_t *c) {
         inb(c->ctrl);
 }
 
-/* Wait for BSY to clear. Generous limit: old drives spin up slowly. */
+/* Wait for BSY to clear */
 static bool wait_not_busy(const ata_channel_t *c, uint32_t limit) {
     while (limit--) {
         uint8_t s = status(c);
         if (s == 0xFF)
-            return false; /* floating bus: nothing there */
+            return false;
         if (!(s & ATA_SR_BSY))
             return true;
     }
@@ -99,7 +100,7 @@ static bool set_address(const ata_disk_t *d, const ata_channel_t *c,
 }
 
 static ata_disk_t *disk_of(uint8_t unit) {
-    if (unit > 1 || s_unit[unit] < 0)
+    if (unit >= ATA_MAX_DISKS || s_unit[unit] < 0)
         return NULL;
     return &s_disks[(int)s_unit[unit]];
 }
@@ -289,9 +290,7 @@ int ata_init(uint8_t bios_boot_drive) {
         snprintf(s_desc + n, sizeof(s_desc) - n, "; %s", ahci_desc());
     }
 
-    /* HDA = the disk we booted from: one carrying our boot sector. If
-     * several do, the BIOS drive number picks (0x80 = first disk the BIOS
-     * enumerated = first one we find, normally). */
+    /* HDA = the disk booted from */
     int order[ATA_MAX_DISKS], n = 0, first_asmos = -1;
     for (int i = 0; i < ATA_MAX_DISKS; i++)
         if (s_disks[i].present)
@@ -308,15 +307,25 @@ int ata_init(uint8_t bios_boot_drive) {
         }
     }
     s_unit[0] = (int8_t)(first_asmos >= 0 ? first_asmos : n ? order[0] : -1);
-    for (int i = 0; i < ATA_MAX_DISKS; i++)
-        if (s_disks[i].present && i != s_unit[0]) {
-            s_unit[1] = (int8_t)i;
-            break;
-        }
+    s_units = s_unit[0] >= 0;
+    for (int k = 0; k < n; k++)
+        if (order[k] != s_unit[0])
+            s_unit[s_units++] = (int8_t)order[k];
     return found;
 }
 
 const ata_disk_t *ata_unit(uint8_t unit) { return disk_of(unit); }
+int ata_unit_count(void) { return s_units; }
+
+const char *ata_place_name(const ata_disk_t *d) {
+    static const char *const IDE[4] = {"primary master", "primary slave",
+                                       "secondary master", "secondary slave"};
+    if (!d)
+        return "";
+    if (d->ahci)
+        return "SATA";
+    return IDE[(d->channel & 1) * 2 + (d->slave & 1)];
+}
 const char *ata_controller_desc(void) { return s_desc; }
 
 // I/O
@@ -494,8 +503,6 @@ static bool atapi_identify(int ch, int slave) {
 bool cd_present(void) { return s_cd.present; }
 const char *cd_model(void) { return s_cd.model; }
 
-/* one packet command; data in to buf (up to len bytes, the rest dropped).
- * Returns the bytes read, or -1 (the drive said no: see REQUEST SENSE) */
 static int cd_packet(const uint8_t pkt[12], void *buf, uint32_t len,
                      uint32_t ms) {
     if (!s_cd.present)
@@ -555,17 +562,17 @@ static bool cd_sense(uint8_t *key, uint8_t *asc) {
 cd_state_t cd_check(void) {
     if (!s_cd.present)
         return CD_NONE;
-    uint8_t pkt[12] = {0}; /* TEST UNIT READY */
+    uint8_t pkt[12] = {0};
     if (cd_packet(pkt, NULL, 0, 1000) >= 0)
         return CD_READY;
     uint8_t key = 0, asc = 0;
     if (!cd_sense(&key, &asc))
         return CD_EMPTY;
-    if (key == 6) /* UNIT ATTENTION: a disc went in, or was swapped */
+    if (key == 6) /* a disc went in, or was swapped */
         return CD_CHANGED;
-    if (key == 2 && asc == 0x04) /* NOT READY, becoming ready */
+    if (key == 2 && asc == 0x04) /* NOT READY, but becoming ready */
         return CD_SPINNING;
-    return CD_EMPTY; /* 3Ah: no medium */
+    return CD_EMPTY; /* no cd */
 }
 
 bool cd_read(uint32_t lba, uint32_t count, void *buf) {
@@ -573,7 +580,7 @@ bool cd_read(uint32_t lba, uint32_t count, void *buf) {
         return false;
     for (int tries = 0; tries < 3; tries++) {
         uint8_t pkt[12] = {0x28,
-                           0, /* READ (10) */
+                           0,
                            (uint8_t)(lba >> 24),
                            (uint8_t)(lba >> 16),
                            (uint8_t)(lba >> 8),
@@ -586,13 +593,14 @@ bool cd_read(uint32_t lba, uint32_t count, void *buf) {
             (int)(count * CD_SECTOR))
             return true;
         uint8_t key, asc;
-        cd_sense(&key, &asc); /* clears it */
+        cd_sense(&key, &asc);
     }
     return false;
 }
 
+/* READ CAPACITY */
 bool cd_capacity(uint32_t *sectors) {
-    uint8_t pkt[12] = {0x25}, b[8]; /* READ CAPACITY */
+    uint8_t pkt[12] = {0x25}, b[8];
     if (cd_packet(pkt, b, 8, 5000) != 8)
         return false;
     *sectors = ((uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 |
@@ -602,18 +610,10 @@ bool cd_capacity(uint32_t *sectors) {
 }
 
 // audio
-
 bool cd_read_toc(cd_toc_t *toc) {
     static uint8_t b[4 + 8 * (CD_MAX_TRACKS + 1)];
-    uint8_t pkt[12] = {0x43,
-                       0,
-                       0,
-                       0,
-                       0,
-                       0,
-                       1, /* READ TOC, from track 1 */
-                       (uint8_t)(sizeof(b) >> 8),
-                       (uint8_t)sizeof(b)};
+    uint8_t pkt[12] = {
+        0x43, 0, 0, 0, 0, 0, 1, (uint8_t)(sizeof(b) >> 8), (uint8_t)sizeof(b)};
     memset(toc, 0, sizeof(*toc));
     int n = cd_packet(pkt, b, sizeof(b), 5000);
     if (n < 12 || !b[2] || b[3] < b[2] || b[3] > CD_MAX_TRACKS)
@@ -631,7 +631,7 @@ bool cd_read_toc(cd_toc_t *toc) {
     return toc->t[toc->last + 1].lba > toc->t[toc->first].lba;
 }
 
-static void msf(uint8_t *p, uint32_t lba) { /* (MSF counts the 2 s lead-in) */
+static void msf(uint8_t *p, uint32_t lba) {
     lba += 150;
     p[0] = (uint8_t)(lba / (60 * CD_FPS));
     p[1] = (uint8_t)(lba / CD_FPS % 60);
@@ -639,7 +639,7 @@ static void msf(uint8_t *p, uint32_t lba) { /* (MSF counts the 2 s lead-in) */
 }
 
 bool cd_play(uint32_t from, uint32_t to) {
-    uint8_t pkt[12] = {0x47}; /* PLAY AUDIO MSF */
+    uint8_t pkt[12] = {0x47}; /* PLAY AUDIO */
     msf(pkt + 3, from);
     msf(pkt + 6, to);
     if (cd_packet(pkt, NULL, 0, 5000) >= 0)
@@ -655,10 +655,10 @@ bool cd_pause(bool pause) {
 }
 
 bool cd_stop_audio(void) {
-    uint8_t pkt[12] = {0x4E}; /* STOP PLAY/SCAN */
+    uint8_t pkt[12] = {0x4E}; /* STOP/PLAY/SCAN */
     if (cd_packet(pkt, NULL, 0, 2000) >= 0)
         return true;
-    uint8_t key, asc; /* older drives don't have it: a pause, then */
+    uint8_t key, asc;
     cd_sense(&key, &asc);
     return cd_pause(true);
 }

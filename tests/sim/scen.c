@@ -181,6 +181,17 @@ void tree_ev(control *c, int ev) {
 int sim_pre_mount(const char *sc) {
     if (sc[0] == '+')
         sc++;
+    if (!strcmp(sc, "diskcopy") || !strcmp(sc, "diskmgr")) {
+        /* two floppy drives, a disk in the first */
+        extern int g_fdc_drive_type, g_fdcb_drive_type;
+        extern void fdc_insert_unit(int, int), fdc_setup(void);
+        g_fdc_drive_type = 4;
+        g_fdcb_drive_type = 4;
+        fdc_setup();
+        fdc_insert_unit(0, 1440);
+        fdc_insert_unit(1, 1440);
+        return 0;
+    }
     if (!strcmp(sc, "readme320")) {
         extern int g_screen_width, g_screen_height, g_video_mode;
         g_screen_width = 320;
@@ -351,6 +362,8 @@ int scen_bmp(const char *name);
 int scen_users(const char *name);
 int scen_limits(const char *name);
 int scen_readme_users(const char *name);
+int scen_volumes(const char *name);
+int scen_disk(const char *name);
 int scen2(const char *name) {
     if (scen_apps1(name) >= 0)
         return 0;
@@ -383,6 +396,10 @@ int scen2(const char *name) {
     if (scen_limits(name) >= 0)
         return 0;
     if (scen_readme_users(name) >= 0)
+        return 0;
+    if (scen_volumes(name) >= 0)
+        return 0;
+    if (scen_disk(name) >= 0)
         return 0;
     if (scen_misc2(name) >= 0)
         return 0;

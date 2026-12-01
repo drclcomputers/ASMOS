@@ -72,8 +72,6 @@ static void boot_newline(void) {
     boot_cx = 0;
     boot_cy += BOOT_LINE_H;
     if (boot_cy + BOOT_LINE_H >= SCREEN_HEIGHT) {
-        /* scroll up one line, keeping the lines on their grid (it used to
-         * jump to a fixed row a pixel off, so lines overwrote each other) */
         uint8_t *buf = (uint8_t *)BACKBUF;
         int line_bytes = SCREEN_WIDTH;
         memmove(buf + MENUBAR_H * line_bytes,
@@ -109,7 +107,7 @@ static void boot_check_line(const char *label, bool ok, const char *detail) {
     boot_puts("  ", WHITE);
     int col = boot_cx + text_width("[FAIL] ", UI_FONT_SMALL);
     boot_puts(ok ? "[ OK ]" : "[FAIL]", ok ? LIGHT_GREEN : LIGHT_RED);
-    boot_cx = col; /* labels line up whatever the tag's width */
+    boot_cx = col;
     boot_puts(label, WHITE);
     if (detail) {
         boot_puts(": ", WHITE);
@@ -163,7 +161,7 @@ void error_report(err_severity_t sev, err_code_t code, const char *context) {
                             : (sev == ERR_WARNING) ? "Warning"
                                                    : "Info";
         if (sev != ERR_FATAL)
-            dlg_post_message(title, gui_msg); /* shown next frame */
+            dlg_post_message(title, gui_msg);
 
         if (sev == ERR_FATAL) {
             dlg_draw_now(title, gui_msg);
@@ -182,17 +180,19 @@ void boot_check_ata(void) {
     boot_puts("ATA / Disk\n", LIGHT_GRAY);
 
     boot_check_line("Controller", true, ata_controller_desc());
-    for (uint8_t u = 0; u < 2; u++) {
+    int n = ata_unit_count();
+    for (uint8_t u = 0; u < (n ? n : 1); u++) { /* every disk */
         const ata_disk_t *d = ata_unit(u);
-        char det[64];
+        char det[72], name[24];
         if (d)
-            snprintf(det, sizeof(det), "%.30s, %u MB, %s",
+            snprintf(det, sizeof(det), "%.26s, %u MB, %s, %s",
                      d->model[0] ? d->model : "?", d->sectors / 2048,
-                     d->lba ? "LBA" : "CHS");
-        boot_check_line(u ? "HDB" : "HDA (boot)", d || u,
-                        d ? det : "not found");
+                     d->lba ? "LBA" : "CHS", ata_place_name(d));
+        snprintf(name, sizeof(name), u ? "Disk %u" : "Disk %u (boot)",
+                 (unsigned)u + 1);
+        boot_check_line(name, d != NULL, d ? det : "not found");
     }
-    if (cd_present()) { /* the CD drive (drivers/cdrom.h) */
+    if (cd_present()) { /* the CD drive */
         char det[64];
         snprintf(det, sizeof(det), "%.30s, %s", cd_model(),
                  fs_drive_mounted(DRIVE_CD0) ? fs_drive_label(DRIVE_CD0)
@@ -200,7 +200,7 @@ void boot_check_ata(void) {
         boot_check_line("CD-ROM", true, det);
     }
 
-    if (g_setup_mode) /* the disk may be new: Setup looks at it */
+    if (g_setup_mode)
         return;
     uint8_t buf[512];
     bool ok = ata_read_sector(0, 0, buf);
@@ -365,7 +365,7 @@ void boot_check_sound(void) {
     // PC Speaker
     boot_check_line("PC Speaker", true, "PIT channel 2");
 
-    // Sound Blaster (any generation)
+    // Sound Blaster
     bool sb_ok = sb16_detected();
     char sbd[48];
     if (sb_ok)
@@ -385,7 +385,7 @@ void boot_check_graphics(void) {
     char t[48];
     snprintf(t, sizeof(t), "Resolution = %d x %d", SCREEN_WIDTH, SCREEN_HEIGHT);
     boot_check_line(t, true, NULL);
-    /* asked for more than this machine takes (boot/stage2.asm) */
+
     snprintf(t, sizeof(t), "Colours = %d", video_mode_colors(g_video_mode));
     boot_check_line(t, true, NULL);
     int want = video_cfg_get();

@@ -8,7 +8,7 @@
 #include "os/print.h"
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *list, *pause, *del, *status;
     uint32_t rev, tick;
 } printq_state_t;

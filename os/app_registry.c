@@ -10,6 +10,7 @@ extern app_descriptor filef_app;
 extern app_descriptor monitor_app;
 extern app_descriptor printq_app;
 extern app_descriptor fdformat_app;
+extern app_descriptor diskmgr_app;
 extern app_descriptor settings_app;
 extern app_descriptor teditor_app;
 extern app_descriptor setup_app;
@@ -33,6 +34,7 @@ registered_app_t app_registry[] = {
     {&asmterm_app, "ASMTerm", APP_SYSTEM, false, false},
     {&monitor_app, "Monitor", APP_SYSTEM, false, false},
     {&fdformat_app, "Format Disk", APP_SYSTEM, false, false},
+    {&diskmgr_app, "Disk Manager", APP_SYSTEM, false, false},
     {&printq_app, "Print Queue", APP_SYSTEM, false, true},
     {&joyconf_app, "Joystick", APP_SYSTEM, false, true},
     {&mousecfg_app, "Mouse", APP_SYSTEM, false, true},

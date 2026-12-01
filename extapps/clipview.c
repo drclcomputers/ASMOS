@@ -11,12 +11,12 @@
 #include "extapps/shim.h"
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *list, *text, *view, *use, *del, *save, *clear, *status;
-    int seen_count, seen_current, seen_kind; /* to see the scrapbook change */
-    int item;                                /* the one shown, -1 none */
-    uint8_t pal[256][3];                     /* the screen's */
-    int ncol; /* the screen's colours to map to (16 or 248) */
+    int seen_count, seen_current, seen_kind;
+    int item;            /* the one shown, -1 none */
+    uint8_t pal[256][3]; /* the screen's */
+    int ncol;            /* the screen's colours to map to (16 or 248) */
     uint8_t lut[256];
     const clip_image_t *lut_for; /* the picture lut was made for */
     char label[24][64];          /* the list's lines */

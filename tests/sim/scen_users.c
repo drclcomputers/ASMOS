@@ -1,8 +1,11 @@
 /* users (os/users.h): profiles, the login screen, Log Off and Sleep, what
  * only an administrator changes, the 12-hour clock */
+#include "fs/install.h"
 #include "lib/bmp.h"
 #include "os/users.h"
 #include "scen.h"
+#include "shell/cli.h"
+#include "ui/desktop_fs.h"
 #include "ui/effects.h"
 #include "ui/fileops.h"
 #include "ui/login.h"
@@ -691,5 +694,166 @@ static int readme_users(void) {
 int scen_readme_users(const char *name) {
     if (!strcmp(name, "readmeusers"))
         return readme_users();
+    return -1;
+}
+
+/* disks and partitions: four IDE disks; primary, Linux and logical
+ * partitions; HDA..HDH in order */
+static void put32le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16),
+    p[3] = (uint8_t)(v >> 24);
+}
+static void entry(uint8_t *e, uint8_t type, uint32_t lba, uint32_t len) {
+    memset(e, 0, 16);
+    e[4] = type;
+    put32le(e + 8, lba);
+    put32le(e + 12, len);
+}
+
+static bool write_file(const char *path, const char *text) {
+    fat_file_t f;
+    if (!fs_create(path, &f))
+        return false;
+    int n = fs_write(&f, text, (int)strlen(text));
+    fs_close(&f);
+    return n == (int)strlen(text);
+}
+
+static bool file_is(const char *path, const char *text) {
+    static char b[128];
+    fat_file_t f;
+    if (!fs_open(path, &f))
+        return false;
+    int n = fs_read(&f, b, sizeof b - 1);
+    fs_close(&f);
+    b[n > 0 ? n : 0] = 0;
+    return !strcmp(b, text);
+}
+
+static int volumes(void) {
+    int fails = 0;
+    char b[300];
+    extern void sim_disk_blank(int u, uint32_t n, const char *model);
+    static uint8_t s[512];
+    /* disk 2: P1 FAT 10 MB, P2 Linux, P3 extended: two logical drives */
+    sim_disk_blank(1, 131072, "SIM DISK B");
+    memset(s, 0, 512);
+    entry(s + 0x1BE, 0x06, 63, 20480);
+    entry(s + 0x1CE, 0x83, 20543, 10240);
+    uint32_t ext = 30783;
+    entry(s + 0x1DE, 0x05, ext, 131072 - ext);
+    s[510] = 0x55, s[511] = 0xAA;
+    ata_write_sector(1, 0, s);
+    memset(s, 0, 512); /* the first EBR: a logical drive, then the next */
+    entry(s + 0x1BE, 0x06, 63, 20480);
+    entry(s + 0x1CE, 0x05, 20543, 20480 + 63);
+    s[510] = 0x55, s[511] = 0xAA;
+    ata_write_sector(1, ext, s);
+    memset(s, 0, 512);
+    entry(s + 0x1BE, 0x06, 63, 20480);
+    s[510] = 0x55, s[511] = 0xAA;
+    ata_write_sector(1, ext + 20543, s);
+    /* disk 3: one partition (as Setup or Format Disk make it); disk 4 blank */
+    sim_disk_blank(2, 40960, "SIM DISK C");
+    sim_disk_blank(3, 20480, "SIM DISK D");
+    T("disk 3: erased, one volume", inst_erase(2, NULL, NULL) == NULL);
+
+    fs_part_t p[16];
+    int np = fs_list_partitions(1, p, 16);
+    snprintf(b, sizeof b, "    disk 2: %d partitions\n", np);
+    wr(1, b);
+    T("disk 2: P1, Linux, two logical (the extended one left out)",
+      np == 4 && p[0].type == 0x06 && p[1].type == 0x83 && !p[1].logical &&
+          p[2].logical && p[3].logical && p[2].lba == ext + 63 &&
+          p[3].lba == ext + 20543 + 63);
+    T("... its types named", !strcmp(fs_part_type_name(0x83), "Linux") &&
+                                 !strcmp(fs_part_type_name(0x06), "FAT16"));
+    for (int i = 0; i < np; i++)
+        if (fs_part_is_fat(p[i].type))
+            T("... a FAT partition formatted (logical too)",
+              inst_format_volume(1, p[i].lba, p[i].sectors, NULL, NULL, NULL) ==
+                  NULL);
+    T("a blank disk: no partitions", fs_list_partitions(3, p, 16) == 0);
+
+    fs_rescan_volumes();
+    uint8_t u;
+    uint32_t lba;
+    T("HDA: disk 1 (ASMOS's)", fs_hd_where(DRIVE_HDA, &u, &lba, NULL) &&
+                                   u == 0 && fs_drive_mounted(DRIVE_HDA));
+    T("HDB: disk 2's first partition",
+      fs_hd_where(DRIVE_HDB, &u, &lba, NULL) && u == 1 && lba == 63);
+    T("HDC, HDD: its logical drives",
+      fs_hd_where(DRIVE_HDC, &u, &lba, NULL) && u == 1 && lba == ext + 63 &&
+          fs_hd_where(DRIVE_HDD, &u, &lba, NULL) && u == 1 &&
+          lba == ext + 20543 + 63);
+    T("HDE: disk 3's", fs_hd_where(DRIVE_HDE, &u, NULL, NULL) && u == 2);
+    T("no HDF (Linux and the blank disk: none)",
+      !fs_hd_where(DRIVE_HDF, NULL, NULL, NULL) &&
+          !fs_drive_mounted(DRIVE_HDF));
+    T("all mounted",
+      fs_drive_mounted(DRIVE_HDB) && fs_drive_mounted(DRIVE_HDC) &&
+          fs_drive_mounted(DRIVE_HDD) && fs_drive_mounted(DRIVE_HDE));
+    np = fs_list_partitions(1, p, 16);
+    T("the partitions know their volumes",
+      np == 4 && p[0].drive == DRIVE_HDB && p[1].drive == DRIVE_COUNT &&
+          p[2].drive == DRIVE_HDC && p[3].drive == DRIVE_HDD);
+
+    /* each one its own: a file on each, read back */
+    static const char *const V[5] = {"/HDA", "/HDB", "/HDC", "/HDD", "/HDE"};
+    bool ok = true;
+    for (int i = 0; i < 5; i++) {
+        char path[32], text[32];
+        snprintf(path, sizeof path, "%s/WHO.TXT", V[i]);
+        snprintf(text, sizeof text, "I am %s", V[i] + 1);
+        ok &= write_file(path, text);
+    }
+    for (int i = 0; i < 5; i++) {
+        char path[32], text[32];
+        snprintf(path, sizeof path, "%s/WHO.TXT", V[i]);
+        snprintf(text, sizeof text, "I am %s", V[i] + 1);
+        ok &= file_is(path, text);
+    }
+    T("a file on each volume: each its own", ok);
+    T("the Linux partition untouched", ({
+          static uint8_t z[512];
+          bool zero = ata_read_sector(1, 20543, z);
+          for (int i = 0; i < 512; i++)
+              zero &= z[i] == 0;
+          zero;
+      }));
+
+    /* again from scratch (as at start-up): the same names */
+    fs_mount();
+    T("mounted again: the same names, the files there",
+      file_is("/HDC/WHO.TXT", "I am HDC") &&
+          file_is("/HDE/WHO.TXT", "I am HDE") &&
+          file_is("/HDB/WHO.TXT", "I am HDB"));
+
+    /* the desktop: an icon for each; FileF's drives */
+    desktop_fs_reload();
+    int icons = 0;
+    for (int i = 0; i < desktop_fs_count(); i++)
+        icons += desktop_fs_items()[i].kind == DESKTOP_ITEM_HDD;
+    T("the desktop: HDB..HDE", icons == 4);
+    sim_launch("FILEF");
+    sim_frames(3);
+    window *fw = wm_focused_window();
+    extern void ff_open_dir_pub(int, const char *);
+    ff_open_dir_pub(0, "/");
+    sim_frames(3);
+    sim_shot("volumes_filef");
+
+    /* sys: a logical drive can't start ASMOS */
+    static char o[512];
+    o[0] = 0;
+    cli_execute_command("sys hdc", o, sizeof o);
+    T("sys hdc: a logical drive, refused", strstr(o, "logical") != NULL);
+    (void)fw;
+    return fails;
+}
+
+int scen_volumes(const char *name) {
+    if (!strcmp(name, "volumes"))
+        return volumes();
     return -1;
 }

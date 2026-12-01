@@ -1,7 +1,7 @@
 ASMOS - x86 Operating System
 =============================================================================
 
-Version 4.0.4
+Version 4.1.0
 
 A 32-bit x86 OS for the 386 era, written from scratch in assembly and C. No
 external kernel libraries. It looks and feels like a desktop from around
@@ -47,8 +47,10 @@ Features
   can take is offered (see below). Settings > System > "Large display: 2x"
   draws everything twice the size from 640x400 up (800x600 then looks like
   400x300, sharp and chunky).
-- **Files**: FAT12 floppies and FAT16 hard disks (up to 2 GB), long names
-  up to 63 characters, up to 2 hard disks and 2 floppy drives. New names
+- **Files**: FAT12 floppies and FAT16 hard disks (up to 2 GB a volume),
+  long names up to 63 characters, up to 4 IDE hard disks and 2 floppy
+  drives. Every FAT partition (primary or a logical drive) is a volume:
+  HDA, HDB... up to HDH. New names
   are made of letters, digits, the dot and `- _ # $ % & + = @ ! ~ ( ) [ ]
 { }` (no spaces); names already on a disk keep what they have.
 - **CD-ROM** (read only): an ATAPI CD drive on IDE shows a disc icon with
@@ -94,9 +96,13 @@ Features
   Drives. Eject writes what is waiting first.
 - **ZIP archives**: compress files and folders, extract archives (Edit menu
   and right-click).
-- **Installer**: a 1.44 MB setup floppy installs ASMOS on any IDE disk or
-  updates an installed one. The kernel is the hidden file
-  `SYSTEM\KERNEL.SYS`.
+- **Installer**: a 1.44 MB setup floppy installs ASMOS on any FAT volume
+  of any IDE disk (or on a whole disk it erases), or updates an installed
+  one. The kernel is the hidden file `SYSTEM\KERNEL.SYS`.
+- **Disk Manager**: the disks, their partitions and volumes; Copy Disk
+  (floppy, whole hard disk or .IMG image, sector by sector, with disk
+  swaps for one floppy drive); ScanDisk (checks a volume without writing,
+  fixes only when asked; surface scan).
 - **App memory protection**: each .APP runs in its own address space (386
   paging). A crashing app is closed and the rest keeps running.
 - **Sound**: Sound Blaster 16 (WAV), OPL2 FM (MIDI), the PC speaker.
@@ -328,10 +334,13 @@ The full walk-through: [docs/BOOT_AND_SETUP.md](docs/BOOT_AND_SETUP.md).
 
 1. Make the setup floppy (`make`, then `setup.img`) and boot from it.
 2. Setup starts by itself. Press Continue.
-3. Pick the hard disk.
+3. Pick where: a FAT volume (HDA first) or a whole hard disk.
 4. Choose what to do with it:
-    - **Erase the disk, then install**: a new partition (FAT16, up to 2 GB).
-      Everything on the disk is lost.
+    - **Format this volume**: that partition only is made empty; the
+      rest of the disk stays. A logical drive can hold ASMOS's files but
+      can't start it (the BIOS starts primary partitions).
+    - **Erase the whole disk, then install**: a new partition (FAT16, up
+      to 2 GB). Everything on the disk is lost.
     - **Keep the files on it: install over them**: updates an ASMOS disk.
       The boot code, `SYSTEM\KERNEL.SYS` and the bundled apps are replaced.
       Your settings (ASMOS.CFG), desktop and documents stay. Shortcuts you
@@ -389,7 +398,8 @@ The bundled apps:
 | Settings                                                          | Display, Sound, Clock, Network, Printers, Devices, System |
 | ASMTerm                                                           | the shell in a window                                     |
 | Monitor                                                           | running apps, End Task, memory, CPU                       |
-| Format Disk                                                       | format a floppy (FDD0, FDD1), or erase HDB                |
+| Format Disk                                                       | format a floppy (FDD0, FDD1), or erase a hard disk        |
+| Disk Manager                                                      | disks and partitions, Copy Disk, ScanDisk                 |
 | Print Queue                                                       | the printer's jobs (from Settings > Printers)             |
 | Joystick                                                          | calibrate the game port's stick (Settings > Devices)      |
 | Mouse                                                             | pointer and double-click speed (Settings > Devices)       |
@@ -596,9 +606,11 @@ Known limitations
   USERS.INI holds a weak hash. Each user's desktop and settings are in
   /USERS/<name> (the first user's: /DESKTOP, /PREFS, ASMOS.CFG). Started
   in the text shell, there is no login.
-- **File systems**: FAT12 and FAT16 only. No FAT32, NTFS or ext2. One
-  partition of up to 2 GB per disk. Setup puts it at sector 63.
-- **Disks**: IDE/ATA hard disks (PIO, no DMA), at most 2 used (HDA, HDB).
+- **File systems**: FAT12 and FAT16 only. No FAT32, NTFS or ext2 (those
+  partitions are listed and left alone). Volumes of up to 2 GB, at most 8
+  (HDA..HDH). Setup's own partition starts at sector 63. No defragmenter.
+- **Disks**: IDE/ATA hard disks (PIO, no DMA), up to 4 (primary and
+  secondary, master and slave).
   **SATA on an AHCI controller is experimental**: it is for testing only
   until it is known to boot on a real machine. It is being tried on an
   Intel Core i5-6500 (Skylake), the oldest PC I have. Needs BIOS/CSM
@@ -783,6 +795,9 @@ Disks (drivers/ata.c, fdd.c, fs/)
   floppy writes wait in a track cache for up to half a second (and are
   written out at Shut Down).
 - fs/install.c: partitioning, boot code, copying the system (Setup, `sys`).
+- fs/diskcopy.c: Copy Disk. fs/scandisk.c: ScanDisk (the check only
+  reads; the fixes go in an order a power cut can't make worse than lost
+  clusters, which the simulator tests at every write).
 - fs/zip.c: deflate and inflate (with a fast table decoder).
 
 Drivers
@@ -869,4 +884,4 @@ The makefile builds every .c in those directories automatically.
 MESSAGE FROM ME
 =============================================================================
 
-Thanks for checking this out! I admit I used AI (60% of all of the code is generated by Claude, Gemini and stolen from some guys on forums), but I checked it thoroughly and searched for fatal bugs. I don't consider this a vibe-coded project. I say it's the work of a human (me) assisted by AI for certain stuff. Could I have written all of this myself? Probably - with a 15% success rate. How much would it have taken me? Well, it's been 10-11 months since I started this project. Without AI, I would probably be stuck writing a working memory allocator and to get to this level, I'd have looked forward to a little over 5 years at this point, provided I did not lose any interest along the way. I also read 'The Little Book about OS Development' by Erik Helin & Adam Renberg, 'The C Programming Language' by Brian Kernighan & Dennis Ritchie, 'PC Assembly Language' by Paul A. Carter and some Linux documentation to actually understand the concept of all of the things in this OS. So, please, if you dislike AI skip it over and don't start hating.
+Thanks for checking this out! I admit I used AI (60% of all of the code is generated by Claude, Gemini and "borrowed" from some guys on forums), but I checked it thoroughly and searched for fatal bugs. I don't consider this a vibe-coded project. I say it's the work of a human (me) assisted by AI for certain stuff. Could I have written all of this myself? Probably - with a 15% success rate. How much would it have taken me? Well, it's been 10-11 months since I started this project. Without AI, I would probably be stuck writing a working memory allocator and to get to this level, I'd have looked forward to a little over 5 years at this point, provided I did not lose any interest along the way. I also read 'The Little Book about OS Development' by Erik Helin & Adam Renberg, 'The C Programming Language' by Brian Kernighan & Dennis Ritchie, 'PC Assembly Language' by Paul A. Carter and some Linux documentation to actually understand the concept of all of the things in this OS. So, please, if you dislike AI skip it over and don't start hating.

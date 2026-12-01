@@ -1,0 +1,17 @@
+# Disks
+
+Disk Manager shows every hard disk (up to four on the IDE cables:
+primary master and slave, secondary master and slave), its partitions,
+and the floppy drives.
+
+- Each FAT partition is a volume: HDA, HDB, HDC... up to HDH. HDA is the
+  one ASMOS started from; then the rest of that disk, then the other
+  disks in cable order. Logical drives (in an extended partition) count
+  too.
+- Other partitions (Linux, NTFS...) are listed as -- and left alone.
+- The bar under the list draws the picked disk to scale. Blue: a volume;
+  gray: another kind of partition; white: unused.
+- boot marks the partition the BIOS starts.
+
+Refresh looks at the disks again, after a disk was formatted or copied
+somewhere else.

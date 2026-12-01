@@ -50,12 +50,26 @@ enum {
 enum { S_ERASE, S_BOOT, S_FILES, S_SETTINGS, S_CHANGE, S_END };
 enum { SZ_MIN, SZ_MEDIUM, SZ_FULL, SZ_CUSTOM };
 
+#define MAX_TGTS 24
+enum { HOW_KEEP, HOW_FORMAT, HOW_ERASE };
+typedef struct {
+    bool volume;
+    uint8_t unit;
+    fs_part_t part;
+    inst_disk_t d;
+} tgt_t;
+
 typedef struct {
     window *win;
     int page, want;
-    control *list, *erase, *keep, *vmode, *bar, *msg;
-    inst_disk_t disk[2];
-    int unit;
+    control *list, *erase, *keep, *format, *vmode, *bar, *msg;
+
+    tgt_t tgt[MAX_TGTS];
+    int ntgt, pick_tgt;
+    int how;
+    uint8_t unit;  /* the target's disk */
+    uint32_t lba;  /* its volume */
+    uint8_t drive; /* that volume's drive */
     bool keep_files;
     int video;
     int step;
@@ -117,10 +131,10 @@ static bool source_ok(void) {
 
 /* HDA has an ASMOS: Setup may change its apps (from the floppy) */
 static bool can_change(void) {
-    inst_disk_t d;
-    inst_probe(0, &d);
-    if (d.kind != INST_ASMOS ||
-        (!fs_drive_mounted(DRIVE_HDA) && !fs_mount_drive(DRIVE_HDA)))
+    if (!fs_drive_mounted(DRIVE_HDA) && !fs_mount_drive(DRIVE_HDA))
+        return false;
+    static uint8_t b[512];
+    if (!fs_read_sector(DRIVE_HDA, 0, b) || memcmp(b + 3, "ASMOS", 5))
         return false;
     dir_entry_t de;
     return fs_find("/HDA/APPS", &de);
@@ -145,16 +159,34 @@ static uint32_t mb(uint32_t sectors) { return sectors / 2048; }
 
 static int s_modes[VIDEO_MODES], s_nmodes; /* the screen list's modes */
 
-/* the disk ASMOS runs from now (not on the setup floppy) */
-static bool running_from(int unit) {
-    return !g_setup_mode && unit == DRIVE_HDA && fs_drive_mounted(DRIVE_HDA);
+/* the volume ASMOS runs from now (not on the setup floppy) */
+static bool running_from(const tgt_t *t) {
+    uint8_t u;
+    uint32_t lba;
+    if (g_setup_mode || !fs_drive_mounted(DRIVE_HDA) ||
+        !fs_hd_where(DRIVE_HDA, &u, &lba, NULL) || t->unit != u)
+        return false;
+    return !t->volume || t->part.lba == lba;
+}
+
+static void tgt_name(const setup_t *s, char *out, int sz) {
+    const tgt_t *t = &s->tgt[s->pick_tgt];
+    if (t->volume && t->part.drive < DRIVE_COUNT)
+        snprintf(out, (size_t)sz, "%s", g_drive_paths[t->part.drive] + 1);
+    else
+        snprintf(out, (size_t)sz, "Disk %u", (unsigned)t->unit + 1);
 }
 
 static void go_page(setup_t *s, int page) { s->want = page; }
 
 // the apps
 static uint8_t target(const setup_t *s) {
-    return s->change ? DRIVE_HDA : (uint8_t)s->unit;
+    if (s->change)
+        return DRIVE_HDA;
+    if (s->drive < DRIVE_COUNT)
+        return s->drive;
+    const tgt_t *t = &s->tgt[s->pick_tgt];
+    return t->volume ? t->part.drive : DRIVE_COUNT;
 }
 
 static bool group_ok(const setup_t *s, int k) {
@@ -185,7 +217,8 @@ static void group_names(const setup_t *s, int group, char *out, int sz) {
 static void read_had(setup_t *s) {
     s->nparts = inst_read_parts(SETUP_INF, s->parts, INST_PARTS_MAX);
     uint8_t d = target(s);
-    bool there = s->change || (s->keep_files && fs_drive_mounted(d));
+    bool there =
+        s->change || (s->keep_files && d < DRIVE_COUNT && fs_drive_mounted(d));
     bool any_had = false;
     for (int k = 0; k < s->nparts; k++) {
         s->had[k] = there && inst_part_installed(d, &s->parts[k]);
@@ -331,30 +364,41 @@ static void act(setup_t *s, int id) {
             if (s->change)
                 read_had(s);
         } else if (s->page == P_DISK) {
-            int u = list_sel(s->list);
-            if (u < 0 || s->disk[u].kind == INST_NONE)
+            int k = list_sel(s->list);
+            if (k < 0 || k >= s->ntgt || s->tgt[k].d.kind == INST_NONE)
                 return;
-            if (!s->disk[u].new_sectors && !s->disk[u].can_keep) {
+            const tgt_t *t = &s->tgt[k];
+            if (!t->d.new_sectors && !t->d.can_keep) {
                 dlg_message(s->win, "Setup",
-                            "That disk is too small for ASMOS (it needs "
-                            "5 MB).");
+                            t->volume && t->d.why_not
+                                ? t->d.why_not
+                                : "That disk is too small for ASMOS (it "
+                                  "needs 5 MB).");
                 return;
             }
-            s->unit = u;
+            s->pick_tgt = k;
+            s->unit = t->unit;
+            s->lba = t->volume ? t->part.lba : 0;
+            s->drive = DRIVE_COUNT;
         } else if (s->page == P_HOW) {
-            if (!ctl_value(s->keep) && !ctl_value(s->erase)) {
+            if (!ctl_value(s->keep) && !ctl_value(s->erase) &&
+                !ctl_value(s->format)) {
                 dlg_message(s->win, "Setup",
                             "Setup can't use this disk: go Back and pick "
                             "another.");
                 return;
             }
             s->keep_files = ctl_value(s->keep) != 0;
+            s->how = s->keep_files          ? HOW_KEEP
+                     : ctl_value(s->format) ? HOW_FORMAT
+                                            : HOW_ERASE;
             s->video = s_modes[ctl_value(s->vmode) % VIDEO_MODES];
             read_had(s);
             char up[FS_PATH_SZ];
             dir_entry_t ude;
-            snprintf(up, sizeof(up), "%s%s", g_drive_paths[target(s)],
-                     USERS_FILE);
+            uint8_t td = target(s);
+            snprintf(up, sizeof(up), "%s%s",
+                     td < DRIVE_COUNT ? g_drive_paths[td] : "/-", USERS_FILE);
             s->ask_user = !(s->keep_files && fs_find(up, &ude));
             s->set.network = true;
         } else if (s->page == P_PARTS) {
@@ -417,7 +461,8 @@ static void on_app(control *c, int ev) {
 static void clear(setup_t *s) {
     while (s->win->controls)
         ctl_destroy(s->win->controls);
-    s->list = s->erase = s->keep = s->vmode = s->bar = s->msg = NULL;
+    s->list = s->erase = s->keep = s->format = s->vmode = s->bar = s->msg =
+        NULL;
     s->mode_change = s->c_net = s->c_media = s->c_games = NULL;
     s->c_sound = s->c_chime = s->c_ptype = s->c_pport = NULL;
     s->c_uname = s->c_upw = s->c_upw2 = NULL;
@@ -454,30 +499,70 @@ static void page_welcome(setup_t *s) {
     continue_button(s, "Continue", 3);
 }
 
+/* the volumes and the disks, to install on */
+static void find_targets(setup_t *s) {
+    s->ntgt = 0;
+    for (int u = 0; u < ata_unit_count() && s->ntgt < MAX_TGTS; u++) {
+        if (!ata_unit((uint8_t)u))
+            continue;
+        fs_part_t p[12];
+        int np = fs_list_partitions((uint8_t)u, p, 12);
+        for (int i = 0; i < np && s->ntgt < MAX_TGTS - 1; i++) {
+            if (p[i].type != PART_WHOLE && !fs_part_is_fat(p[i].type))
+                continue;
+            tgt_t *t = &s->tgt[s->ntgt++];
+            memset(t, 0, sizeof(*t));
+            t->volume = true;
+            t->unit = (uint8_t)u;
+            t->part = p[i];
+            inst_probe_volume((uint8_t)u, &p[i], &t->d);
+        }
+        tgt_t *t = &s->tgt[s->ntgt++];
+        memset(t, 0, sizeof(*t));
+        t->unit = (uint8_t)u;
+        t->part.drive = DRIVE_COUNT;
+        inst_probe((uint8_t)u, &t->d);
+        t->d.can_keep = false;
+    }
+}
+
+static void tgt_line(const tgt_t *t, char *line, int sz) {
+    const ata_disk_t *a = ata_unit(t->unit);
+    if (t->volume) {
+        char nm[8] = "--";
+        if (t->part.drive < DRIVE_COUNT)
+            snprintf(nm, sizeof(nm), "%s", g_drive_paths[t->part.drive] + 1);
+        snprintf(line, (size_t)sz, "%s: %u MB %s%s%s, disk %u%s", nm,
+                 mb(t->part.sectors), kind_name(&t->d),
+                 t->d.label[0] ? " " : "", t->d.label, (unsigned)t->unit + 1,
+                 t->part.logical ? " (logical)" : "");
+    } else {
+        snprintf(line, (size_t)sz, "Disk %u: %.20s, %u MB (all of it)",
+                 (unsigned)t->unit + 1, a && a->model[0] ? a->model : "disk",
+                 mb(t->d.sectors));
+    }
+}
+
 static void page_disk(setup_t *s) {
-    bold(s, 6, "Which hard disk?");
-    s->list = ctl_list(s->win, 10, 22, W - 20, 30, 0, on_list);
+    bold(s, 6, "Where?");
+    s->list = ctl_list(s->win, 10, 22, W - 20, 52, 0, on_list);
     s->list->user = s;
+    find_targets(s);
     int pick = -1;
-    for (int u = 0; u < 2; u++) {
-        inst_probe((uint8_t)u, &s->disk[u]);
-        const inst_disk_t *d = &s->disk[u];
+    for (int k = 0; k < s->ntgt; k++) {
         char line[96];
-        if (d->kind == INST_NONE)
-            snprintf(line, sizeof(line), "%s: (no disk)", u ? "HDB" : "HDA");
-        else
-            snprintf(line, sizeof(line), "%s: %.24s, %u MB, %s",
-                     u ? "HDB" : "HDA", d->model[0] ? d->model : "disk",
-                     mb(d->sectors), kind_name(d));
+        tgt_line(&s->tgt[k], line, sizeof(line));
         list_add(s->list, line);
-        if (pick < 0 && d->kind != INST_NONE && !running_from(u))
-            pick = u;
+        const tgt_t *t = &s->tgt[k];
+        bool usable = t->d.can_keep || t->d.new_sectors;
+        if (pick < 0 && usable && !running_from(t))
+            pick = k;
     }
     list_set_sel(s->list, pick < 0 ? 0 : pick);
-    text(s, 58, "ASMOS uses one FAT16 partition of up to 2 GB. If the");
-    text(s, 69, "disk is bigger, the rest stays free.");
-    if (s->disk[0].kind == INST_NONE && s->disk[1].kind == INST_NONE)
-        text(s, 86, "No hard disk was found.");
+    text(s, 78, "A FAT volume (HDA, HDB...), or a whole disk. ASMOS");
+    text(s, 89, "needs a FAT16 volume of 5 MB to 2 GB.");
+    if (!s->ntgt)
+        text(s, 100, "No hard disk was found.");
     button(s, 10, "Back", 2, on_btn);
     control *c = button(s, W - 76, "Continue", 3, on_btn);
     ctl_style_add(c, CS_DEFAULT);
@@ -485,24 +570,37 @@ static void page_disk(setup_t *s) {
 }
 
 static void page_how(setup_t *s) {
-    const inst_disk_t *d = &s->disk[s->unit];
-    char t[96];
-    snprintf(t, sizeof(t), "%s: %.30s", s->unit ? "HDB" : "HDA", d->model);
+    const tgt_t *tg = &s->tgt[s->pick_tgt];
+    const inst_disk_t *d = &tg->d;
+    char t[96], nm[12];
+    tgt_name(s, nm, sizeof(nm));
+    const ata_disk_t *a = ata_unit(tg->unit);
+    snprintf(t, sizeof(t), "%s: %.30s", nm, a ? a->model : d->model);
     bold(s, 6, t);
-    bool can_erase = d->new_sectors && !running_from(s->unit);
-    snprintf(t, sizeof(t), "Erase the disk, then install (%u MB for ASMOS)",
-             mb(d->new_sectors));
-    s->erase = ctl_radio(s->win, 10, 22, W - 20, t, 1, can_erase, NULL);
+    bool busy = running_from(tg);
+    bool can_erase = !tg->volume && d->new_sectors && !busy;
+    bool can_format = tg->volume && d->new_sectors && !busy;
+    if (tg->volume) {
+        snprintf(t, sizeof(t), "Format this volume, then install (%u MB)",
+                 mb(d->new_sectors));
+        s->format = ctl_radio(s->win, 10, 22, W - 20, t, 1, can_format, NULL);
+        ctl_enable(s->format, can_format);
+    } else {
+        snprintf(t, sizeof(t), "Erase the whole disk, then install (%u MB)",
+                 mb(d->new_sectors));
+        s->erase = ctl_radio(s->win, 10, 22, W - 20, t, 1, can_erase, NULL);
+        ctl_enable(s->erase, can_erase);
+    }
     s->keep = ctl_radio(s->win, 10, 36, W - 20,
                         "Keep the files on it: install over them", 1,
-                        !can_erase && d->can_keep, NULL);
-    ctl_enable(s->erase, can_erase);
+                        !can_erase && !can_format && d->can_keep, NULL);
     ctl_enable(s->keep, d->can_keep);
-    if (!can_erase && d->new_sectors)
-        text(s, 50, "  (not this one: ASMOS is running from it)");
+    if (busy && (tg->volume ? d->new_sectors : 1))
+        text(s, 50, "  (not erased: ASMOS is running from it)");
     else if (!d->can_keep) {
         snprintf(t, sizeof(t), "  (can't keep: %s)",
-                 d->why_not ? d->why_not : "?");
+                 tg->volume ? (d->why_not ? d->why_not : "?")
+                            : "pick one of its volumes for that");
         text(s, 50, t);
     } else if (d->kind == INST_ASMOS)
         text(s, 50, "  (an update: your files and settings stay)");
@@ -694,7 +792,7 @@ static void changes(const setup_t *s, bool in, char *out, int sz) {
 }
 
 static void page_confirm(setup_t *s) {
-    const inst_disk_t *d = &s->disk[s->unit];
+    const inst_disk_t *d = &s->tgt[s->pick_tgt].d;
     char t[140], names[200];
     if (s->change) {
         bold(s, 6, "Ready to change the apps");
@@ -719,11 +817,17 @@ static void page_confirm(setup_t *s) {
         return;
     }
     bold(s, 6, "Ready to install");
-    const char *name = s->unit ? "HDB" : "HDA";
+    char name[12];
+    tgt_name(s, name, sizeof(name));
     if (s->keep_files) {
         snprintf(t, sizeof(t), "On %s, keeping its files, Setup will:", name);
         text(s, 22, t);
         text(s, 34, " - make it start ASMOS, copy SYSTEM\\KERNEL.SYS");
+    } else if (s->how == HOW_FORMAT) {
+        snprintf(t, sizeof(t), "EVERYTHING on %s (%u MB) will be erased.", name,
+                 mb(d->new_sectors));
+        bold(s, 22, t);
+        text(s, 34, " - the disk's other partitions stay; copy the system");
     } else {
         snprintf(t, sizeof(t), "EVERYTHING on %s (%.24s) will be erased.", name,
                  d->model);
@@ -794,8 +898,17 @@ static void page_done(setup_t *s) {
         return;
     }
     bold(s, 6, "ASMOS is installed");
-    snprintf(t, sizeof(t), "ASMOS is on %s.", s->unit ? "HDB" : "HDA");
+    const char *on = s->drive < DRIVE_COUNT ? g_drive_paths[s->drive] + 1 : "?";
+    const ata_disk_t *a = ata_unit(s->unit);
+    bool first = a && !a->ahci && !a->channel && !a->slave;
+    if (s->drive == DRIVE_HDA)
+        snprintf(t, sizeof(t), "ASMOS is on %s.", on);
+    else
+        snprintf(t, sizeof(t), "ASMOS is on %s (HDA when it starts from it).",
+                 on);
     text(s, 24, t);
+    if (!first && a)
+        grey(s, 10, 90, "The BIOS must be set to start from that disk.");
     if (g_setup_mode) {
         text(s, 40, "Take the floppy out of FDD0, then press");
         text(s, 51, "Restart. The computer starts from the hard disk.");
@@ -815,7 +928,10 @@ static void page_failed(setup_t *s) {
     snprintf(t, sizeof(t), "%s.", s->err ? s->err : "Something went wrong");
     text(s, 24, t);
     if (!s->change && !s->keep_files && s->step > S_ERASE)
-        text(s, 40, "The disk was erased: run Setup again to finish.");
+        text(s, 40,
+             s->how == HOW_FORMAT
+                 ? "The volume was erased: run Setup again to finish."
+                 : "The disk was erased: run Setup again to finish.");
     button(s, 10, "Exit", 1, on_btn);
     button(s, W - 76, "Start over", 2, on_btn);
 }
@@ -881,32 +997,50 @@ static void progress(void *user, int pct, const char *what) {
         gpu_blit_rows(y0, y1);
 }
 
+/* the volume Setup installs on */
+static bool find_drive(setup_t *s) {
+    fs_rescan_volumes();
+    s->drive = fs_hd_find(s->unit, s->lba);
+    return s->drive < DRIVE_COUNT && fs_drive_mounted(s->drive);
+}
+
 static void work(setup_t *s) {
-    uint8_t unit = (uint8_t)s->unit;
+    uint8_t unit = s->unit;
     wd_busy();
     switch (s->step) {
     case S_ERASE:
-        s->err = inst_erase(unit, progress, s);
+        if (s->how == HOW_FORMAT) {
+            const tgt_t *t = &s->tgt[s->pick_tgt];
+            s->err = inst_format_volume(unit, t->part.lba, t->part.sectors,
+                                        NULL, progress, s);
+        } else {
+            s->err = inst_erase(unit, progress, s);
+            fs_part_t p[4];
+            if (!s->err && fs_list_partitions(unit, p, 4) > 0)
+                s->lba = p[0].lba;
+        }
         break;
     case S_BOOT:
         progress(s, 26, "Making the disk start ASMOS");
-        s->err = inst_write_boot(unit, s->video);
-        if (!s->err && !fs_mount_drive(unit))
+        s->err = inst_write_boot_at(unit, s->lba, s->video);
+        if (!s->err && !find_drive(s))
             s->err = "the new volume does not mount";
         break;
     case S_FILES:
-        s->err = inst_copy_files_parts(unit, SETUP_KERNEL, SETUP_ZIP, s->parts,
-                                       s->nparts, s->pick, progress, s);
+        s->err =
+            inst_copy_files_parts(s->drive, SETUP_KERNEL, SETUP_ZIP, s->parts,
+                                  s->nparts, s->pick, progress, s);
         /* what was unticked goes */
         if (!s->err && s->keep_files)
-            s->err = inst_change_parts(unit, SETUP_ZIP, s->parts, s->nparts,
+            s->err = inst_change_parts(s->drive, SETUP_ZIP, s->parts, s->nparts,
                                        s->pick, NULL, NULL);
         break;
     case S_SETTINGS:
         progress(s, 99, "Saving the settings");
-        s->err = inst_write_settings(unit, &s->set);
+        s->err = inst_write_settings(s->drive, &s->set);
         if (!s->err && s->ask_user)
-            s->err = users_write_first(g_drive_paths[unit], s->uname, s->upw);
+            s->err =
+                users_write_first(g_drive_paths[s->drive], s->uname, s->upw);
         s->step = S_END - 1;
         break;
     case S_CHANGE:

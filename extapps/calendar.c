@@ -21,7 +21,7 @@ typedef struct {
 } cal_note_t;
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *title, *grid, *note, *status;
     int y, m;      /* month shown */
     int32_t sel;   /* selected day */

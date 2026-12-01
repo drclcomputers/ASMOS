@@ -291,7 +291,7 @@ typedef struct {
 } hist_t;
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *btn[5], *addr, *view, *vs, *status;
     wv_doc_t doc;
     wv_fetch_t page, pic;

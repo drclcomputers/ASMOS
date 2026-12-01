@@ -178,12 +178,23 @@ void desktop_fs_reload(void) {
         s_count++;
     }
 
-    if (fs_drive_mounted(DRIVE_HDB) && s_count < DESKTOP_MAX_ITEMS) {
+    /* the other hard disk volumes */
+    for (int h = 1; h < HD_VOLUMES; h++) {
+        uint8_t d = fs_hd_drive(h);
+        if (!fs_drive_mounted(d) || s_count >= DESKTOP_MAX_ITEMS)
+            continue;
         desktop_item_t *it = &s_items[s_count];
         memset(it, 0, sizeof(desktop_item_t));
-        strncpy(it->name, fs_drive_label(DRIVE_HDB), DESKTOP_NAME_MAX - 1);
+
+        const char *lab = fs_drive_label(d);
+        bool same = !strcasecmp(lab, fs_drive_label(DRIVE_HDA));
+        for (int o = 1; o < HD_VOLUMES && !same; o++)
+            same = o != h && fs_drive_mounted(fs_hd_drive(o)) &&
+                   !strcasecmp(lab, fs_drive_label(fs_hd_drive(o)));
+        strncpy(it->name, same ? g_drive_paths[d] + 1 : lab,
+                DESKTOP_NAME_MAX - 1);
         it->kind = DESKTOP_ITEM_HDD;
-        it->drive_id = DRIVE_HDB;
+        it->drive_id = d;
         it->used = true;
         grid_slot(slot++, &it->x, &it->y);
         s_count++;

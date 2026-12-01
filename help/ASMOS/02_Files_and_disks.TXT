@@ -1,8 +1,8 @@
 # Files and disks
 
-Every disk is a folder at the top: /HDA and /HDB (hard disks), /FDD0 and
-/FDD1 (floppy drives), /CD0 (the CD drive), /NET0 (a server). FileF shows
-them all under Drives.
+Every disk is a folder at the top: /HDA to /HDH (hard disk volumes, one
+for each FAT partition), /FDD0 and /FDD1 (floppy drives), /CD0 (the CD
+drive), /NET0 (a server). FileF shows them all under Drives.
 
 - New names may have letters, digits, the dot and - _ # $ % & + = @ ! ~
   ( ) [ ] { }. No spaces: use _ or - instead. Names already on a disk

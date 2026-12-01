@@ -26,9 +26,9 @@
 #define ATA_REG_ERROR 0x01
 #define ATA_REG_FEATURES 0x01
 #define ATA_REG_SECCOUNT 0x02
-#define ATA_REG_LBA_LO 0x03  /* sector number in CHS mode   */
-#define ATA_REG_LBA_MID 0x04 /* cylinder low               */
-#define ATA_REG_LBA_HI 0x05  /* cylinder high              */
+#define ATA_REG_LBA_LO 0x03  /* sector number in CHS mode */
+#define ATA_REG_LBA_MID 0x04 /* cylinder low */
+#define ATA_REG_LBA_HI 0x05  /* cylinder high */
 #define ATA_REG_DRIVE 0x06
 #define ATA_REG_STATUS 0x07
 #define ATA_REG_COMMAND 0x07
@@ -43,7 +43,7 @@
 #define ATA_CMD_WRITE_PIO 0x30
 #define ATA_CMD_READ_MULTI 0xC4 /* several sectors per data request */
 #define ATA_CMD_WRITE_MULTI 0xC5
-#define ATA_CMD_SET_MULTI 0xC6 /* how many: SET MULTIPLE MODE */
+#define ATA_CMD_SET_MULTI 0xC6 /* SET MULTIPLE MODE */
 #define ATA_CMD_FLUSH 0xE7
 #define ATA_CMD_IDENTIFY 0xEC
 
@@ -57,14 +57,17 @@ typedef struct {
     uint16_t cyls, heads, spt;
     uint32_t sectors; /* capacity */
     char model[41];
-    uint8_t multi; /* sectors per data request of READ/WRITE MULTIPLE
-                    * (0: the drive can't, plain READ/WRITE SECTORS) */
+    uint8_t multi; /* sectors per data request of READ/WRITE MULTIPLE */
     bool ahci;     /* a SATA disk on AHCI: its disk number there in port */
     uint8_t port;
 } ata_disk_t;
 
 int ata_init(uint8_t bios_boot_drive);
+/* unit 0: the disk ASMOS started from */
 const ata_disk_t *ata_unit(uint8_t unit);
+int ata_unit_count(void);
+/* "primary master" .. "secondary slave", "SATA" */
+const char *ata_place_name(const ata_disk_t *d);
 const char *ata_controller_desc(void);
 
 bool ata_read_sector(uint8_t unit, uint32_t lba, void *buf);

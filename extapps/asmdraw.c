@@ -100,7 +100,7 @@ static const char *const ICONS[NUM_TOOLS][11] = {
 };
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *tools[NUM_TOOLS], *sizes[NUM_SIZES], *canvas_ctl, *palette, *pens,
         *edit_btn, *status;
 

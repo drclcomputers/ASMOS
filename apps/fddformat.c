@@ -11,10 +11,11 @@
 #include "os/api.h"
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *drive, *size, *label, *quick, *start, *bar, *msg;
     int sizes[FDD_MAX_FORMATS], nsizes;
-    uint8_t ids[3]; /* the drive list: DRIVE_FDD0, DRIVE_FDD1, DRIVE_HDB */
+
+    uint8_t ids[2 + ATA_MAX_DISKS];
     int nids;
     bool running;
     fdformat_t f;
@@ -26,16 +27,26 @@ static uint8_t drive_of(fmt_state_t *s) {
     int i = ctl_value(s->drive);
     return i >= 0 && i < s->nids ? s->ids[i] : DRIVE_COUNT;
 }
+#define HD_ID 0x80
 static int unit_of(fmt_state_t *s) { return drive_of(s) == DRIVE_FDD1; }
-static bool is_hdb(fmt_state_t *s) { return drive_of(s) == DRIVE_HDB; }
+static bool is_hdb(fmt_state_t *s) {
+    uint8_t d = drive_of(s);
+    return d >= HD_ID && d != DRIVE_COUNT;
+}
+static uint8_t disk_of(fmt_state_t *s) {
+    return (uint8_t)(drive_of(s) - HD_ID);
+}
 static const char *name_of(uint8_t d) {
-    return d == DRIVE_FDD0 ? "FDD0" : d == DRIVE_FDD1 ? "FDD1" : "HDB";
+    static char b[12];
+    if (d == DRIVE_FDD0 || d == DRIVE_FDD1)
+        return d == DRIVE_FDD0 ? "FDD0" : "FDD1";
+    snprintf(b, sizeof(b), "Disk %u", (unsigned)(d - HD_ID) + 1);
+    return b;
 }
 
-/* HDB: its size as one volume; no sizes, no quick (it always is) */
 static void fill_hdb(fmt_state_t *s) {
     inst_disk_t d;
-    inst_probe(1, &d);
+    inst_probe(disk_of(s), &d);
     char b[48];
     snprintf(b, sizeof(b), "%u MB", (unsigned)(d.new_sectors / 2048));
     list_add(s->size, b);
@@ -45,11 +56,10 @@ static void fill_hdb(fmt_state_t *s) {
     ctl_enable(s->quick, false);
     ctl_enable(s->size, false);
     ctl_enable(s->start, d.new_sectors > 0);
-    ctl_set_text(s->msg, d.new_sectors ? "Everything on HDB will be erased."
-                                       : "HDB is too small (5 MB at least).");
+    ctl_set_text(s->msg, d.new_sectors ? "Everything on it will be erased."
+                                       : "It is too small (5 MB at least).");
 }
 
-/* the sizes this drive can format; the disk's own size first if known */
 static void fill_sizes(fmt_state_t *s) {
     int u = unit_of(s);
     list_clear(s->size);
@@ -95,27 +105,32 @@ static void set_busy(fmt_state_t *s, bool busy) {
 static void hdb_progress(void *user, int pct, const char *what) {
     fmt_state_t *s = user;
     (void)what;
-    ctl_set_value(s->bar, pct * 4); /* (it goes up to 25) */
+    ctl_set_value(s->bar, pct * 4);
 }
 
-/* the whole disk at once: a new partition and an empty FAT16 volume (a
- * few hundred sectors written: quick) */
 static void go_hdb(fmt_state_t *s) {
     ctl_set_value(s->bar, 0);
-    const char *err = inst_erase_label(1, ctl_text(s->label), hdb_progress, s);
-    bool ok = !err && fs_mount_drive(DRIVE_HDB);
+    uint8_t unit = disk_of(s);
+    const char *err =
+        inst_erase_label(unit, ctl_text(s->label), hdb_progress, s);
+    fs_rescan_volumes();
+    fs_part_t p[2];
+    uint8_t made =
+        !err && fs_list_partitions(unit, p, 2) > 0 ? p[0].drive : DRIVE_COUNT;
+    bool ok = made < DRIVE_COUNT && fs_drive_mounted(made);
     ctl_set_value(s->bar, ok ? 100 : 0);
-    desktop_fs_set_dirty(); /* its icon */
+    desktop_fs_set_dirty();
     if (!ok) {
         ctl_set_text(s->msg, "Failed.");
         dlg_message(s->win, "Format Disk",
-                    err ? err : "HDB was erased but can't be read.");
+                    err ? err : "The disk was erased but can't be read.");
         return;
     }
     uint32_t total = 0, used = 0;
     char b[64];
-    if (fs_get_usage_drive(DRIVE_HDB, &total, &used))
-        snprintf(b, sizeof(b), "Done: %u KB free.", (total - used) / 1024);
+    if (fs_get_usage_drive(made, &total, &used))
+        snprintf(b, sizeof(b), "Done: %s, %u KB free.", g_drive_paths[made] + 1,
+                 (total - used) / 1024);
     else
         strcpy(b, "Done.");
     ctl_set_text(s->msg, b);
@@ -150,19 +165,19 @@ static void on_start(control *c, int ev) {
     fmt_state_t *s = c->user;
     if (ev != EV_CLICK)
         return;
-    if (s->running) { /* stop: the disk is left half formatted */
+    if (s->running) {
         set_busy(s, false);
         ctl_set_text(s->msg, "Stopped. Format it again before use.");
         return;
     }
     char q[240];
     if (is_hdb(s)) {
-        const ata_disk_t *a = ata_unit(1);
+        const ata_disk_t *a = ata_unit(disk_of(s));
         snprintf(q, sizeof(q),
-                 "Erase the hard disk HDB (%s) and make it one empty "
+                 "Erase the hard disk %s (%s) and make it one empty "
                  "volume?\n\nEverything on it will be lost: every "
                  "partition, every file.",
-                 a ? a->model : "?");
+                 name_of(drive_of(s)), a ? a->model : "?");
     } else {
         int media = s->sizes[ctl_value(s->size)];
         bool dd525 = media == FDD_MEDIA_720K &&
@@ -217,17 +232,21 @@ static void fmt_init(void *state) {
     ctl_label(w, 8, 6, 50, 12, "Drive:", 0);
     s->drive = ctl_combo(w, 60, 6, 70, on_drive);
     int tmp[FDD_MAX_FORMATS];
-    /* the floppy drives found at boot (the BIOS setup's drive types, and
-     * the controller answered), HDB if there is one */
+
     for (uint8_t u = 0; u < 2; u++)
         if (fdd_is_present(u) && fdd_drive_formats(u, tmp) > 0) {
             s->ids[s->nids++] = u ? DRIVE_FDD1 : DRIVE_FDD0;
             list_add(s->drive, u ? "FDD1" : "FDD0");
         }
-    if (ata_unit(1) && ata_unit(1)->present) {
-        s->ids[s->nids++] = DRIVE_HDB;
-        list_add(s->drive, "HDB");
-    }
+
+    uint8_t home = 0xFF;
+    if (!g_setup_mode && fs_drive_mounted(DRIVE_HDA))
+        fs_hd_where(DRIVE_HDA, &home, NULL, NULL);
+    for (int u = 0; u < ata_unit_count() && s->nids < 2 + ATA_MAX_DISKS; u++)
+        if (u != home && ata_unit((uint8_t)u)) {
+            s->ids[s->nids++] = (uint8_t)(HD_ID + u);
+            list_add(s->drive, name_of((uint8_t)(HD_ID + u)));
+        }
     list_set_sel(s->drive, s->nids ? 0 : -1);
     ctl_label(w, 8, 22, 50, 12, "Size:", 0);
     s->size = ctl_combo(w, 60, 22, 70, NULL);

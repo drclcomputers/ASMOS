@@ -163,12 +163,18 @@ restart.`
 4. Start the machine. ASMOS starts from the floppy and **ASMOS Setup**
    opens:
     1. **Welcome.** Press Continue.
-    2. **Which hard disk?** HDA and HDB are listed with their model, size
-       and what's on them (empty, ASMOS, FAT, other). Pick one.
+    2. **Where?** Every FAT volume (HDA, HDB... a primary partition or a
+       logical drive) and every whole disk (up to four IDE disks) is listed
+       with its size and what's on it (empty, ASMOS, FAT, other). HDA is
+       picked first. Pick one.
     3. **What to do:**
-        - **Erase the disk, then install:** a new partition table and one
-          FAT16 partition, as big as the disk allows up to 2 GB. Everything
-          on the disk is lost.
+        - **Format this volume:** only that partition is made an empty
+          FAT volume; the partition table and the rest of the disk stay.
+          A primary partition is marked active (the one the MBR starts);
+          a logical drive can hold ASMOS but can't start it.
+        - **Erase the whole disk, then install:** a new partition table and
+          one FAT16 partition, as big as the disk allows up to 2 GB.
+          Everything on the disk is lost.
         - **Keep the files on it:** only possible on a disk that already has
           ASMOS, or a FAT volume with room for the loader. It updates the
           boot code, KERNEL.SYS and the apps. Your files and settings stay.
@@ -206,11 +212,11 @@ restart.`
   touched), and the network question sets HDA's ASMOS.CFG. Then take the
   floppy out and Restart.
 - **`app run Setup`** in ASMTerm, with the setup floppy in A:, does the
-  same from a running ASMOS, or installs on the other disk (HDB). It won't
-  erase the disk ASMOS is running from. Setup is in the Apps menu only when
+  same from a running ASMOS, or installs on another volume or disk. It
+  won't erase the disk ASMOS is running from. Setup is in the Apps menu only when
   started from the setup floppy.
-- **`sys hdb`** (or `sys hda`) in ASMTerm makes a disk with a FAT16 volume
-  start ASMOS, like DOS's `SYS C:`. It writes the boot code (keeping the
+- **`sys hdb`** (or `sys hda`... `sys hdh`) in ASMTerm makes a FAT16 volume
+  on a primary partition start ASMOS, like DOS's `SYS C:`. It writes the boot code (keeping the
   partition table and the BPB) and copies KERNEL.SYS from this system or
   from the setup floppy. Its files stay.
 

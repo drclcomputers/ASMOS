@@ -15,7 +15,7 @@
 #define MAX_DISPLAY 16
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *lcd;
 
     char display[MAX_DISPLAY + 1];

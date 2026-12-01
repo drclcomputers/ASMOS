@@ -16,7 +16,7 @@
 #include "ui/uifont.h"
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *speed, *dbl, *swap, *test, *dbl_lbl;
     mouse_cfg_t saved; /* at the start: Cancel puts it back */
     bool lit;          /* the test box: double-clicked */

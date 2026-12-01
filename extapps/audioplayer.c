@@ -11,7 +11,7 @@
 #define STATUS_MS 4000
 
 typedef struct {
-    window *win; /* must stay first */
+    window *win;
     control *viz, *bar, *play, *stop, *rew, *next, *loop, *vol, *vol_lbl, *list,
         *status, *cd;
     char paths[MAX_LIST][PATH_LEN];
