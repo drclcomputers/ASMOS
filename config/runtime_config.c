@@ -40,7 +40,7 @@ void cfg_init_defaults(void) {
     g_cfg.wallpaper_secondary_color = LIGHT_CYAN;
     cfg_default_pattern(g_cfg.wall_custom);
     g_cfg.joy.deadzone = 10;
-    g_cfg.filef_single_window = 0;
+    g_cfg.filef_single_window = 1;
     g_cfg.reduce_motion = 0;
     g_cfg.classic_fonts = 0;
     g_cfg.saver_minutes = 5;

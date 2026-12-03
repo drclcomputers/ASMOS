@@ -69,7 +69,6 @@ static void set_title(wv_state_t *s) {
 }
 
 // laying the page out
-
 static void layout(wv_state_t *s) {
     int w = view_w(s);
     doc_layout(&s->doc, w);
@@ -81,9 +80,8 @@ static void layout(wv_state_t *s) {
     wm_invalidate(s->win);
 }
 
-/* a web page can't reach files on this computer (a file's page can) */
 static bool may_reach(const wv_state_t *s, const char *url) {
-    if (!strncasecmp(url, "about:", 6)) /* (its buttons: its own pages) */
+    if (!strncasecmp(url, "about:", 6))
         return !strncasecmp(s->doc.base, "about:", 6);
     return strncasecmp(url, "file:", 5) == 0
                ? strncasecmp(s->doc.base, "file:", 5) == 0 ||
@@ -91,8 +89,7 @@ static bool may_reach(const wv_state_t *s, const char *url) {
                : true;
 }
 
-// pictures: one after another
-
+// pictures
 static void next_picture(wv_state_t *s) {
     s->pic_k = -1;
     if (!s->images)
@@ -110,8 +107,6 @@ static void next_picture(wv_state_t *s) {
         }
 }
 
-/* the size a picture is shown at: its own, or width=/height=, made to fit
- * (and to WV_IMG_PIX_MAX) */
 static void fit(const wv_image_t *im, int sw, int sh, int room, int *w,
                 int *h) {
     int dw = im->aw > 0 ? im->aw : sw, dh = im->ah > 0 ? im->ah : sh;
@@ -144,8 +139,7 @@ static void picture_arrived(wv_state_t *s) {
         im->w = (int16_t)w;
         im->h = (int16_t)h;
         im->state = IMG_DONE;
-        /* the same size as its place: drawn there; else laid out again
-         * (not too often: it measures the whole page) */
+
         if (moved && !(im->aw == w && im->ah == h))
             s->relayout = true;
         wm_invalidate(s->win);
@@ -157,7 +151,6 @@ static void picture_arrived(wv_state_t *s) {
 }
 
 // going to a page
-
 static void stop(wv_state_t *s) {
     fetch_free(&s->page);
     fetch_free(&s->pic);
@@ -175,14 +168,14 @@ static void go_post(wv_state_t *s, const char *url, const char *post,
     wv_url_t parts;
     if (url_split(url, &parts))
         strlcpy(u, url, sizeof(u));
-    else if (!strncasecmp(url, "gopher.", 7)) /* ("gopher.floodgap.com") */
+    else if (!strncasecmp(url, "gopher.", 7))
         snprintf(u, sizeof(u), "gopher://%s", url);
     else if (!strncasecmp(url, "ftp.", 4))
         snprintf(u, sizeof(u), "ftp://%s", url);
-    else /* ("frogfind.com": http:// in front) */
+    else
         snprintf(u, sizeof(u), "http://%s", url);
     ctl_set_text(s->addr, u);
-    /* (a button on one of World View's own pages: it stays where it was) */
+
     int32_t keep = -1;
     if (!strncasecmp(u, "about:", 6) && !strncasecmp(s->url, u, 9))
         keep = s->scroll;
@@ -195,7 +188,6 @@ static void go_post(wv_state_t *s, const char *url, const char *post,
 
 static void go(wv_state_t *s, const char *url) { go_post(s, url, NULL, 0); }
 
-/* a file on the disk, as file:/path (pictures and links beside it work) */
 static void open_local(wv_state_t *s, const char *path) {
     char u[WV_URL];
     snprintf(u, sizeof(u), "file:%s", path);
@@ -204,7 +196,7 @@ static void open_local(wv_state_t *s, const char *path) {
     go(s, u);
 }
 
-/* a page (or an error page) to show */
+/* a page to show */
 static void show_html(wv_state_t *s, const char *url, char *html,
                       uint32_t len) {
     doc_free(&s->doc);
@@ -218,8 +210,51 @@ static void show_html(wv_state_t *s, const char *url, char *html,
     s->hover = -1;
     s->scroll = s->want_scroll;
     layout(s);
+
+    const char *hash = strchr(url, '#');
+    strlcpy(s->frag, hash ? hash + 1 : "", sizeof(s->frag));
+    int32_t y = s->frag[0] ? doc_anchor(&s->doc, s->frag) : -1;
+    if (y > 0 && !s->want_scroll) {
+        s->scroll = y;
+        clamp_scroll(s);
+        s->want_scroll = s->scroll < y ? y : 0;
+    }
+    s->frag_y = s->want_scroll ? s->want_scroll : s->scroll;
     set_title(s);
     ctl_set_text(s->addr, url);
+}
+
+static int url_body_len(const char *url) {
+    const char *h = strchr(url, '#');
+    return h ? (int)(h - url) : (int)strlen(url);
+}
+
+static bool same_page(const wv_state_t *s, const char *url) {
+    int n = url_body_len(url);
+    return !s->loading && s->doc.items && strchr(url, '#') &&
+           n == url_body_len(s->url) && !strncmp(url, s->url, (size_t)n);
+}
+
+static void jump(wv_state_t *s, const char *url, int32_t scroll) {
+    strlcpy(s->url, url, sizeof(s->url));
+    ctl_set_text(s->addr, url);
+    const char *hash = strchr(url, '#');
+    strlcpy(s->frag, hash ? hash + 1 : "", sizeof(s->frag));
+    if (scroll < 0) {
+        scroll = s->frag[0] ? doc_anchor(&s->doc, s->frag) : 0;
+        if (scroll < 0 && !strcasecmp(s->frag, "top"))
+            scroll = 0;
+    }
+    if (scroll >= 0) {
+        s->scroll = scroll;
+        clamp_scroll(s);
+    } else {
+        say(s, "That place isn't on this page.");
+    }
+    s->frag_y = s->scroll;
+    visit(s, url);
+    buttons(s);
+    wm_invalidate(s->win);
 }
 
 static void error_page(wv_state_t *s, const char *url, const char *why) {
@@ -234,15 +269,12 @@ static void error_page(wv_state_t *s, const char *url, const char *why) {
     show_html(s, url, h, (uint32_t)n);
 }
 
-/* what came (from the site, or a file): a page, text or a picture shown;
- * anything else kept where the user says. body: taken over */
 static void save_download(void *user, const char *path);
 
 static void show_bytes(wv_state_t *s, const char *url, uint8_t *body,
                        uint32_t len, const char *ct, bool truncated) {
     bool html = !ct[0] || strstr(ct, "html") || strstr(ct, "xml");
     if (img_kind(body, len) && !strstr(ct, "html")) {
-        /* a picture on its own: a page around it, the bytes already here */
         char *h = (char *)kmalloc(WV_URL + 64);
         if (h) {
             int n = snprintf(h, WV_URL + 64,
@@ -262,7 +294,7 @@ static void show_bytes(wv_state_t *s, const char *url, uint8_t *body,
         }
     } else if (html || strstr(ct, "text/")) {
         char *h = (char *)body;
-        if (!html) { /* text: as it is (its < and & not read as HTML) */
+        if (!html) {
             uint32_t more = 0;
             for (uint32_t i = 0; i < len; i++)
                 more += h[i] == '<' ? 3 : h[i] == '&' ? 4 : 0;
@@ -291,7 +323,7 @@ static void show_bytes(wv_state_t *s, const char *url, uint8_t *body,
         if (truncated)
             say(s, "The page was too long: cut short.");
         next_picture(s);
-    } else { /* a file: kept where the user says */
+    } else {
         const char *name = strrchr(url, '/');
         name = name && name[1] ? name + 1 : "DOWNLOAD";
         char nm[64];
@@ -299,7 +331,7 @@ static void show_bytes(wv_state_t *s, const char *url, uint8_t *body,
         for (; name[k] && name[k] != '?' && k < 63; k++)
             nm[k] = name[k];
         nm[k] = 0;
-        s->page.body = body; /* (kept until it is saved) */
+        s->page.body = body;
         s->page.len = len;
         s->page.truncated = truncated;
         dlg_save_file(s->win, "Save the file", DL_DIR, nm, NULL, save_download,
@@ -313,24 +345,27 @@ static void show_bytes(wv_state_t *s, const char *url, uint8_t *body,
     buttons(s);
 }
 
+static void hist_push(wv_state_t *s, const char *url) {
+    if (s->nhist && !strcmp(s->hist[s->at].url, url))
+        return;
+    if (s->nhist)
+        s->at++;
+    if (s->at >= WV_HISTORY) {
+        memmove(&s->hist[0], &s->hist[1], sizeof(hist_t) * (WV_HISTORY - 1));
+        s->at = WV_HISTORY - 1;
+    }
+    strlcpy(s->hist[s->at].url, url, WV_URL);
+    s->hist[s->at].scroll = 0;
+    s->nhist = s->at + 1;
+}
+
 static void page_arrived(wv_state_t *s) {
     wv_fetch_t *f = &s->page;
     s->loading = false;
     char url[WV_URL];
     strlcpy(url, f->url, sizeof(url));
-    if (!s->from_history) { /* a new entry in the history, after this one */
-        if (!s->nhist || strcmp(s->hist[s->at].url, url)) {
-            if (s->nhist)
-                s->at++;
-            if (s->at >= WV_HISTORY) {
-                memmove(&s->hist[0], &s->hist[1],
-                        sizeof(hist_t) * (WV_HISTORY - 1));
-                s->at = WV_HISTORY - 1;
-            }
-            strlcpy(s->hist[s->at].url, url, WV_URL);
-            s->nhist = s->at + 1;
-        }
-    }
+    if (!s->from_history)
+        hist_push(s, url);
     s->from_history = false;
     visit(s, url);
     uint8_t *body = f->body;
@@ -356,9 +391,7 @@ static void save_download(void *user, const char *path) {
     buttons(s);
 }
 
-// downloads: one at a time, beside the pages, into DL_DIR
-
-/* DL_DIR/name, made if it isn't there; a name taken: "name (2).ext" */
+// downloads
 static bool dl_path(const char *name, char *out, int sz) {
     app_dirent_t de;
     if (!A->file_info(DL_DIR, &de) && !A->make_dir(DL_DIR))
@@ -377,7 +410,6 @@ static bool dl_path(const char *name, char *out, int sz) {
     return !A->file_info(out, &de);
 }
 
-/* the name a URL's file has: its last part */
 static void file_name(const char *url, char *out, int sz) {
     char u[WV_URL];
     strlcpy(u, url, sizeof(u));
@@ -393,7 +425,7 @@ static void file_name(const char *url, char *out, int sz) {
     strlcpy(nm, name, sizeof(nm));
     url_decode(nm, false);
     int k = 0;
-    for (int i = 0; nm[i] && k < sz - 1; i++) /* (what a FAT name can have) */
+    for (int i = 0; nm[i] && k < sz - 1; i++)
         if (nm[i] != '/' && nm[i] != '\\' && nm[i] != ':' && nm[i] != '"' &&
             (uint8_t)nm[i] >= 32)
             out[k++] = nm[i];
@@ -402,15 +434,12 @@ static void file_name(const char *url, char *out, int sz) {
         strlcpy(out, "DOWNLOAD", (size_t)sz);
 }
 
-/* the download over: kept in the list (rec 'D' done, 'F' failed, 'S'
- * stopped, its half a file deleted; 0 not: cancelled before it had a
- * file), the downloads page shown again if it is the one open */
 static void dl_end_as(wv_state_t *s, const char *why, char rec,
                       const char *reason, bool show_again) {
     if (rec)
         list_download(rec, s->dl.save, s->dl.url, s->dl.total, reason);
     fetch_free(&s->dl);
-    if (rec && rec != 'D' && s->dl.save[0]) /* (half a file: not kept) */
+    if (rec && rec != 'D' && s->dl.save[0])
         A->remove(s->dl.save);
     s->dl_on = false;
     s->dl_asking = false;
@@ -429,7 +458,6 @@ static void dl_end(wv_state_t *s, const char *why, char rec,
     dl_end_as(s, why, rec, reason, true);
 }
 
-/* (the downloads page) */
 const wv_fetch_t *wv_download(const char **name) {
     wv_state_t *s = me();
     if (!s || !s->dl_on || s->dl_asking)
@@ -440,7 +468,7 @@ const wv_fetch_t *wv_download(const char **name) {
 
 void wv_download_stop(void) {
     wv_state_t *s = me();
-    if (s && s->dl_on) /* (from the page being made: not made again) */
+    if (s && s->dl_on)
         dl_end_as(s, "The download was stopped.", 'S', "", false);
 }
 
@@ -465,7 +493,6 @@ static void dl_saved(void *user, const char *path) {
         dl_end(s, "Could not make the file.", 0, NULL);
 }
 
-/* a download asked for: where it goes */
 static void dl_ask(wv_state_t *s) {
     file_name(s->dl.url, s->dl_name, sizeof(s->dl_name));
     s->dl_on = true;
@@ -480,7 +507,6 @@ static void dl_ask(wv_state_t *s) {
 
 static void dl_status(wv_state_t *s);
 
-/* the page's fetch turned out a file: it goes on as the download */
 static void page_to_download(wv_state_t *s) {
     s->loading = false;
     if (s->dl_on) {
@@ -493,11 +519,11 @@ static void page_to_download(wv_state_t *s) {
     s->dl = s->page;
     memset(&s->page, 0, sizeof(s->page));
     s->page.sock = s->page.dns = s->page.data = -1;
-    /* straight into /DOWNLOAD (Save Link As asks where) */
+
     char name[64], path[96];
     file_name(s->dl.url, name, sizeof(name));
     if (!dl_path(name, path, sizeof(path)) || !fetch_save_to(&s->dl, path)) {
-        dl_ask(s); /* (no folder for it: asks) */
+        dl_ask(s);
         return;
     }
     strlcpy(s->dl_name, path + sizeof(DL_DIR), sizeof(s->dl_name));
@@ -507,7 +533,6 @@ static void page_to_download(wv_state_t *s) {
     dl_status(s);
 }
 
-/* Save Link As: whatever is there, into a file */
 static void save_url(wv_state_t *s, const char *url) {
     if (s->dl_on) {
         say(s, "One download at a time: wait for this one.");
@@ -518,7 +543,6 @@ static void save_url(wv_state_t *s, const char *url) {
     dl_ask(s);
 }
 
-/* how it goes, for the status line */
 static void dl_status(wv_state_t *s) {
     char t[160];
     unsigned got = (unsigned)(s->dl.total / 1024);
@@ -537,7 +561,7 @@ static void dl_status(wv_state_t *s) {
 static void dl_frame(wv_state_t *s) {
     int st = fetch_step(&s->dl);
     if (s->dl_asking)
-        return; /* (done or not: it finishes once it has its file) */
+        return;
     char t[160];
     if (st == F_DONE) {
         if (s->dl.save_failed) {
@@ -558,11 +582,18 @@ static void dl_frame(wv_state_t *s) {
 }
 
 // history
-
 static void history_go(wv_state_t *s, int to) {
     if (to < 0 || to >= s->nhist)
         return;
     s->hist[s->at].scroll = s->scroll;
+
+    int n = url_body_len(s->hist[to].url);
+    if (!s->loading && s->doc.items && n == url_body_len(s->url) &&
+        !strncmp(s->hist[to].url, s->url, (size_t)n)) {
+        s->at = to;
+        jump(s, s->hist[to].url, s->hist[to].scroll);
+        return;
+    }
     s->at = to;
     s->from_history = true;
     go(s, s->hist[to].url);
@@ -571,7 +602,6 @@ static void history_go(wv_state_t *s, int to) {
 }
 
 // fields
-
 static wv_field_t *field(wv_state_t *s, int k) {
     return k >= 0 && k < s->doc.nfields ? &s->doc.fields[k] : NULL;
 }
@@ -616,7 +646,6 @@ static void reset_form(wv_state_t *s, int form) {
     wm_invalidate(s->win);
 }
 
-/* a select's options: a menu */
 #define OPT_MAX 16
 static void pick_opt(int i) {
     wv_state_t *s = me();
@@ -626,16 +655,28 @@ static void pick_opt(int i) {
         wm_invalidate(s->win);
     }
 }
-/* (a menu item calls a function of nothing: one for each option) */
+
 #define OPT(n)                                                                 \
     static void opt##n(void) { pick_opt(n); }
-// clang-format off
-OPT(0) OPT(1) OPT(2) OPT(3) OPT(4) OPT(5) OPT(6) OPT(7)
-OPT(8) OPT(9) OPT(10) OPT(11) OPT(12) OPT(13) OPT(14) OPT(15)
-    // clang-format on
-    static void (*const OPTS[OPT_MAX])(void) = {
-        opt0, opt1, opt2,  opt3,  opt4,  opt5,  opt6,  opt7,
-        opt8, opt9, opt10, opt11, opt12, opt13, opt14, opt15};
+OPT(0)
+OPT(1)
+OPT(2)
+OPT(3)
+OPT(4)
+OPT(5)
+OPT(6)
+OPT(7)
+OPT(8)
+OPT(9)
+OPT(10)
+OPT(11)
+OPT(12)
+OPT(13)
+OPT(14)
+OPT(15)
+static void (*const OPTS[OPT_MAX])(void) = {
+    opt0, opt1, opt2,  opt3,  opt4,  opt5,  opt6,  opt7,
+    opt8, opt9, opt10, opt11, opt12, opt13, opt14, opt15};
 
 static const char *opt_label(const wv_doc_t *d, const wv_field_t *f, int i) {
     const char *p = doc_str(d, f->opts);
@@ -687,7 +728,6 @@ static void field_click(wv_state_t *s, int k) {
     wm_invalidate(s->win);
 }
 
-/* typing in the field that has the focus */
 static bool field_key(wv_state_t *s) {
     wv_field_t *f = field(s, s->focus);
     if (!f)
@@ -700,7 +740,7 @@ static bool field_key(wv_state_t *s) {
             f->value[n] = ' ';
             f->value[n + 1] = 0;
         } else {
-            int button = -1; /* (the form's first button sends it) */
+            int button = -1;
             for (int k = 0; k < s->doc.nfields && button < 0; k++)
                 if (s->doc.fields[k].form == f->form &&
                     s->doc.fields[k].type == FLD_SUBMIT)
@@ -731,7 +771,6 @@ static bool field_key(wv_state_t *s) {
 }
 
 // drawing the page
-
 static void bevel(int x, int y, int w, int h, bool raised) {
     uint8_t lt = raised ? WHITE : DARK_GRAY, dk = raised ? DARK_GRAY : WHITE;
     fill_rect(x, y, w, 1, lt);
@@ -771,7 +810,7 @@ static void draw_field(wv_state_t *s, const wv_item_t *it, int x, int y) {
         fill_rect(x, y, w, h, WHITE);
         draw_rect(x, y, w, h, BLACK);
         fill_rect(x + w - 11, y + 1, 10, h - 2, LIGHT_GRAY);
-        for (int i = 0; i < 3; i++) /* (the arrow) */
+        for (int i = 0; i < 3; i++)
             fill_rect(x + w - 8 + i, y + 5 + i, 5 - 2 * i, 1, BLACK);
         if (f->nopt) {
             const char *l = opt_label(&s->doc, f, f->sel);
@@ -779,7 +818,7 @@ static void draw_field(wv_state_t *s, const wv_item_t *it, int x, int y) {
         }
         break;
     }
-    default: { /* text, password, textarea */
+    default: {
         fill_rect(x, y, w, h, WHITE);
         bevel(x, y, w, h, false);
         draw_rect(x + 1, y + 1, w - 2, h - 2, BLACK);
@@ -793,7 +832,7 @@ static void draw_field(wv_state_t *s, const wv_item_t *it, int x, int y) {
         }
         int n = (int)strlen(v), from = 0;
         while (from < n && wv_text_w(FONT_SMALL, 1, v + from, n - from) > w - 8)
-            from++; /* (the end shown, where typing goes) */
+            from++;
         draw_text_n(x + 3, y + 3, v + from, n - from, BLACK, FONT_SMALL);
         if (s->focus == it->ref &&
             ((time_millis() - s->blink) / 500) % 2 == 0) {
@@ -824,7 +863,8 @@ static void paint_view(control *c, int x, int y, int w, int h) {
             uint8_t color = it->color;
             if (it->link >= 0 && it->link == s->hover)
                 color = RED;
-            wv_draw_text(ix, iy, t, it->len, color, it->font, it->scale);
+            wv_draw_styled(ix, iy, t, it->len, color, it->font, it->scale,
+                           it->flags);
             if (it->flags & IF_UNDER)
                 fill_rect(ix, iy + it->h, it->w, 1, color);
             if (it->flags & IF_STRIKE)
@@ -832,7 +872,17 @@ static void paint_view(control *c, int x, int y, int w, int h) {
             break;
         }
         case IT_BOX:
-            fill_rect(ix, iy, it->w, it->h, it->color);
+            if (!(it->flags & IF_BULLET) || it->ref == BUL_SQUARE) {
+                fill_rect(ix, iy, it->w, it->h, it->color);
+            } else {
+                int w = it->w, h = it->h;
+                fill_rect(ix + 1, iy, w - 2, 1, it->color);
+                fill_rect(ix + 1, iy + h - 1, w - 2, 1, it->color);
+                fill_rect(ix, iy + 1, 1, h - 2, it->color);
+                fill_rect(ix + w - 1, iy + 1, 1, h - 2, it->color);
+                if (it->ref == BUL_DISC)
+                    fill_rect(ix + 1, iy + 1, w - 2, h - 2, it->color);
+            }
             break;
         case IT_IMAGE: {
             const wv_image_t *im = &d->images[it->ref];
@@ -861,7 +911,6 @@ static void paint_view(control *c, int x, int y, int w, int h) {
     }
 }
 
-/* what is at (x, y) of the page: an item, -1 none */
 static int item_at(wv_state_t *s, int x, int32_t y) {
     wv_doc_t *d = &s->doc;
     for (int i = doc_item_at_y(d, y); i < d->nitems; i++) {
@@ -890,10 +939,14 @@ static void follow(wv_state_t *s, int link) {
         return;
     }
     s->hist[s->at].scroll = s->scroll;
+    if (same_page(s, u)) {
+        hist_push(s, u);
+        jump(s, u, -1);
+        return;
+    }
     go(s, u);
 }
 
-/* the page you're on, into the bookmarks */
 static void add_bookmark(wv_state_t *s) {
     if (!s->url[0] || !strncasecmp(s->url, "about:", 6)) {
         say(s, "This page can't be a bookmark.");
@@ -904,15 +957,12 @@ static void add_bookmark(wv_state_t *s) {
                : "It is in the bookmarks already.");
 }
 
-/* one of World View's own pages, scrolled where it was if it is open */
 static void own_page(wv_state_t *s, const char *url) {
     s->hist[s->at].scroll = s->scroll;
     go(s, url);
 }
 
 // the right-click menu
-
-/* the link of the item right-clicked, or its picture's address */
 static const char *menu_link(wv_state_t *s) {
     int i = s->menu_item;
     if (i < 0 || i >= s->doc.nitems || s->doc.items[i].link < 0)
@@ -1038,8 +1088,8 @@ static void on_view(control *c, int ev) {
     } else if (ev == EV_KEY) {
         if (s->focus >= 0 && field_key(s))
             return;
-        if (kb.ctrl) { /* Ctrl+D bookmark, B bookmarks, H history, J
-                          downloads */
+        if (kb.ctrl) { /* Ctrl+D bookmark, B bookmarks, H history, J downloads
+                        */
             switch (kb.last_scancode) {
             case 0x20:
                 add_bookmark(s);
@@ -1091,7 +1141,6 @@ static void on_vs(control *c, int ev) {
 }
 
 // the toolbar, menus
-
 static void on_addr(control *c, int ev) {
     wv_state_t *s = c->user;
     if (ev == EV_SUBMIT && ctl_text(c)[0]) {
@@ -1198,14 +1247,13 @@ MENU_ACTION(menu_images, {
 })
 MENU_ACTION(menu_about,
             dlg_message(s->win, "About World View",
-                        "World View 1.1\nA web browser for the web old "
+                        "World View 1.2\nA web browser for the web old "
                         "machines can read: FrogFind, 68k.news, plain HTTP "
                         "sites, gopher:// and ftp:// servers. HTML, forms, "
                         "GIF, BMP and JPEG pictures, downloads.\n"
                         "Secure (https) sites: through a proxy (Options)."))
 
 // the app
-
 static void wv_init(void *state) {
     wv_state_t *s = state;
     S = s;
@@ -1224,9 +1272,8 @@ static void wv_init(void *state) {
     s->page.sock = s->page.dns = s->pic.sock = s->pic.dns = -1;
     s->page.data = s->pic.data = s->dl.sock = s->dl.dns = s->dl.data = -1;
     s->menu_item = -1;
-    void *room = kmalloc(256u * 1024u); /* (the loader gives less when */
-    if (!room) {                        /*  memory is short)           */
-        /* (not this window's: it closes now, and its dialogs with it) */
+    void *room = kmalloc(256u * 1024u);
+    if (!room) {
         dlg_message(NULL, "World View",
                     "Not enough memory: World View needs about 640 KB free. "
                     "Close other apps and try again.");
@@ -1254,7 +1301,7 @@ static void wv_init(void *state) {
     s->addr = ctl_edit(s->win, 80, 2, cw - 82, 13, "", WV_URL - 1, CS_STRETCH_W,
                        on_addr);
     s->status = ctl_status(s->win, "");
-    int vh = ch - TOOL_H - 12; /* (a scroll bar: 8 across) */
+    int vh = ch - TOOL_H - 12;
     s->vs = ctl_vscroll(s->win, cw - SCROLLBAR_W, TOOL_H, vh, on_vs);
     ctl_style_add(s->vs, CS_ANCHOR_RIGHT | CS_STRETCH_H);
     s->view =
@@ -1291,7 +1338,7 @@ static void wv_init(void *state) {
     g_wv_about = list_page;
     char start[WV_URL];
     if (app_open_request(start, sizeof(start)) && start[0])
-        open_local(s, start); /* (a .HTM file, from FileF) */
+        open_local(s, start);
     else
         go(s, s->home);
     buttons(s);
@@ -1304,7 +1351,7 @@ static void wv_frame(void *state) {
         return;
     S = s;
     char t[160];
-    /* a .HTM opened in FileF while World View is running: shown here */
+
     char req[WV_URL];
     if (app_open_request(req, sizeof(req)) && req[0])
         open_local(s, req);
@@ -1353,13 +1400,24 @@ static void wv_frame(void *state) {
         int32_t keep = s->scroll;
         layout(s);
         s->scroll = keep;
+
+        int32_t y = s->frag[0] && keep == s->frag_y && !s->want_scroll
+                        ? doc_anchor(&s->doc, s->frag)
+                        : -1;
+        if (y >= 0)
+            s->scroll = y;
         clamp_scroll(s);
+        if (y >= 0)
+            s->frag_y = s->scroll;
         s->relayout_at = now;
     }
     if (!s->loading && s->want_scroll && s->doc.height > s->want_scroll) {
+        bool at_frag = s->frag_y == s->want_scroll;
         s->scroll = s->want_scroll;
         s->want_scroll = 0;
         clamp_scroll(s);
+        if (at_frag)
+            s->frag_y = s->scroll;
     }
 
     control *v = s->view;

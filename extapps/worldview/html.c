@@ -13,13 +13,13 @@
 
 #include "extapps/worldview/wv.h"
 
-#define LEADING 2 /* between lines */
-#define INDENT 16 /* lists, quotes */
+#define LEADING 2
+#define INDENT 16
 
 enum { AL_LEFT, AL_CENTER, AL_RIGHT };
 
 typedef struct {
-    char tag[12]; /* what opened it ("" the page) */
+    char tag[12];
     uint8_t font, scale, color, flags, align;
     bool pre;
     int16_t link;
@@ -33,29 +33,30 @@ static struct {
     int32_t y;
     int line_first, line_h;
     bool line_has;
-    uint8_t line_align; /* as when the line began (a </p> may end it) */
+    uint8_t line_align;
     int16_t line_left, line_right;
-    int gap;    /* space owed before the next line */
-    bool space; /* a space owed before the next word */
-    int col;    /* <pre>: the column (tabs) */
+    int gap;
+    bool space;
+    int col; /* <pre> */
     style_t st;
     style_t stack[40];
     int sp;
     int lists, list_n[10];
-    bool list_ol[10];
-    int bullet; /* owed at the next line's start: -1 a disc, n: "n." */
+    char list_type[10];
+    bool bullet;
+    char bullet_type;
+    int bullet_n;
+
     int form;
-    bool frames; /* a frameset seen: its frames are links */
+    bool frames;
     int nimg, nfld;
-    /* what the last layout had: kept if the same */
+
     wv_image_t old_img[WV_IMAGES];
     int old_nimg;
     wv_field_t *old_fld;
     int old_nfld;
     const char *old_pool;
 } L;
-
-// the pool, the arrays
 
 static bool grow(void **p, int *cap, int count, int size, int first) {
     if (count < *cap)
@@ -72,7 +73,6 @@ static bool grow(void **p, int *cap, int count, int size, int first) {
     return true;
 }
 
-/* bytes into the pool: where they start (0xFFFFFFFF: no room) */
 static uint32_t pool_add(const char *s, uint32_t n, bool nul) {
     wv_doc_t *d = L.d;
     uint32_t need = d->pool_len + n + (nul ? 1 : 0);
@@ -128,14 +128,12 @@ static wv_item_t *add_item(int kind, int w, int h) {
 }
 
 // lines
-
 static int avail(void) { return L.st.right - L.st.left; }
 
 static int line_gap_h(void) {
     return wv_font_h(L.st.font, L.st.scale) + LEADING;
 }
 
-/* the line done: its items at their height, centred if so */
 static void finish_line(void) {
     wv_doc_t *d = L.d;
     if (!L.line_has)
@@ -154,13 +152,12 @@ static void finish_line(void) {
     for (int i = L.line_first; i < d->nitems; i++) {
         wv_item_t *it = &d->items[i];
         it->x = (int16_t)(it->x + shift);
-        if (it->kind == IT_BOX && (it->flags & 0x80)) /* (a bullet) */
+        if (it->kind == IT_BOX && (it->flags & IF_BULLET))
             it->y = L.y + (lh - LEADING - it->h) / 2;
         else
             it->y = L.y + lh - LEADING - it->h;
     }
-    /* the line's items top to bottom (a tall picture after low text):
-     * then the whole page's are, and doc_item_at_y can search them */
+
     for (int i = L.line_first + 1; i < d->nitems; i++) {
         wv_item_t t = d->items[i];
         int j = i - 1;
@@ -188,7 +185,6 @@ static void block(int gap) {
     L.space = false;
 }
 
-/* <br>: the line ends; an empty one still takes a line */
 static void line_break(void) {
     if (L.line_has)
         finish_line();
@@ -198,26 +194,60 @@ static void line_break(void) {
     L.space = false;
 }
 
+static int list_number(int v, char type, char *out, int sz) {
+    if ((type == 'a' || type == 'A') && v > 0) {
+        char t[8];
+        int k = 0;
+        for (; v > 0 && k < (int)sizeof(t); v = (v - 1) / 26)
+            t[k++] = (char)((type == 'A' ? 'A' : 'a') + (v - 1) % 26);
+        int n = 0;
+        while (k && n < sz - 2)
+            out[n++] = t[--k];
+        out[n++] = '.';
+        out[n] = 0;
+        return n;
+    }
+    if ((type == 'i' || type == 'I') && v > 0 && v < 4000) {
+        static const int VAL[] = {1000, 900, 500, 400, 100, 90, 50,
+                                  40,   10,  9,   5,   4,   1};
+        static const char *const SYM[] = {"m",  "cm", "d",  "cd", "c",
+                                          "xc", "l",  "xl", "x",  "ix",
+                                          "v",  "iv", "i"};
+        int n = 0;
+        for (int k = 0; k < 13; k++)
+            for (; v >= VAL[k]; v -= VAL[k])
+                for (const char *p = SYM[k]; *p && n < sz - 2; p++)
+                    out[n++] = type == 'I' ? (char)(*p - 32) : *p;
+        out[n++] = '.';
+        out[n] = 0;
+        return n;
+    }
+    return snprintf(out, (size_t)sz, "%d.", v);
+}
+
 static void bullet_now(void) {
     if (!L.bullet)
         return;
-    int b = L.bullet;
-    L.bullet = 0;
+    L.bullet = false;
+    char type = L.bullet_type;
     int fh = wv_font_h(L.st.font, L.st.scale);
-    if (b < 0) {
-        int sz = fh >= 8 ? 4 : 3;
+    if (type == 'd' || type == 'c' || type == 's') {
+        int sz = fh >= 8 ? 5 : 4;
         int x0 = L.x;
-        L.x = L.st.left - 9;
+        L.x = L.st.left - 10;
         wv_item_t *it = add_item(IT_BOX, sz, sz);
         if (it) {
-            it->flags = 0x80;
+            it->flags = IF_BULLET;
+            it->ref = type == 'c'   ? BUL_CIRCLE
+                      : type == 's' ? BUL_SQUARE
+                                    : BUL_DISC;
             it->color = L.st.color;
             it->link = -1;
         }
         L.x = x0;
     } else {
-        char num[12];
-        int n = snprintf(num, sizeof(num), "%d.", b);
+        char num[24];
+        int n = list_number(L.bullet_n, type, num, sizeof(num));
         int w = wv_text_w(L.st.font, L.st.scale, num, n);
         uint32_t at = pool_add(num, (uint32_t)n, false);
         int x0 = L.x;
@@ -233,8 +263,6 @@ static void bullet_now(void) {
     }
 }
 
-/* room for w more on this line (else a new one); the line's first thing
- * brings the space owed above it, and a list's bullet */
 static void room(int w, int h) {
     if (L.line_has && L.x + w > L.st.right)
         finish_line();
@@ -255,22 +283,20 @@ static void room(int w, int h) {
 }
 
 // text
-
-/* a word (code page bytes), with the space owed before it */
 static void word(const char *w, int n) {
-    int font = L.st.font, sc = L.st.scale;
+    int font = L.st.font, sc = L.st.scale, fl = L.st.flags;
     int fh = wv_font_h(font, sc);
-    int ww = wv_text_w(font, sc, w, n);
-    int sw = wv_char_w(font, sc, ' ');
+    int ww = wv_text_ws(font, sc, fl, w, n);
+    int sw = wv_char_ws(font, sc, fl, ' ');
     bool sp = L.space && L.line_has;
     if (L.line_has && L.x + (sp ? sw : 0) + ww > L.st.right) {
         finish_line();
         sp = false;
     }
-    if (!L.line_has && ww > avail()) { /* longer than a line: in pieces */
+    if (!L.line_has && ww > avail()) {
         int k = 0, pw = 0;
-        while (k < n && pw + wv_char_w(font, sc, (uint8_t)w[k]) <= avail())
-            pw += wv_char_w(font, sc, (uint8_t)w[k++]);
+        while (k < n && pw + wv_char_ws(font, sc, fl, (uint8_t)w[k]) <= avail())
+            pw += wv_char_ws(font, sc, fl, (uint8_t)w[k++]);
         k = k ? k : 1;
         L.space = false;
         word(w, k);
@@ -314,8 +340,6 @@ static void word(const char *w, int n) {
     L.space = false;
 }
 
-/* text as it is in the page (entities, UTF-8): words, spaces folded (in
- * <pre> kept, and its lines) */
 static void text(const char *s, uint32_t n) {
     char wbuf[256];
     int wn = 0;
@@ -369,7 +393,7 @@ static void text(const char *s, uint32_t n) {
         }
         char out[4];
         int k = txt_to_cp(cp, out);
-        /* (&nbsp; comes as a ' ' here: in the word, holding it together) */
+
         for (int t = 0; t < k; t++) {
             if (wn >= (int)sizeof(wbuf) - 1) {
                 word(wbuf, wn);
@@ -382,9 +406,6 @@ static void text(const char *s, uint32_t n) {
 }
 
 // attributes
-
-/* attribute name's value in a tag (a: its text after the name); false if
- * it isn't there. raw: as written (entities still in) */
 static bool attr_raw(const char *a, int n, const char *name, const char **v,
                      int *vn) {
     int nl = (int)strlen(name);
@@ -432,7 +453,6 @@ static bool attr_raw(const char *a, int n, const char *name, const char **v,
     return false;
 }
 
-/* as text: entities and UTF-8 to the code page */
 static bool attr_text(const char *a, int n, const char *name, char *out,
                       int sz) {
     const char *v;
@@ -464,7 +484,6 @@ static bool attr_text(const char *a, int n, const char *name, char *out,
     return true;
 }
 
-/* as a URL: entities resolved, spaces and anything not ASCII %-encoded */
 static bool attr_url(const char *a, int n, const char *name, char *out,
                      int sz) {
     const char *v;
@@ -497,7 +516,6 @@ static bool attr_url(const char *a, int n, const char *name, char *out,
         }
     }
     out[o] = 0;
-    /* (leading, trailing spaces gone) */
     while (o && out[o - 1] == ' ')
         out[--o] = 0;
     return true;
@@ -508,7 +526,7 @@ static int attr_int(const char *a, int n, const char *name, int def) {
     if (!attr_text(a, n, name, b, sizeof(b)) || !b[0])
         return def;
     if (strchr(b, '%'))
-        return def; /* (a share of the width: not known here) */
+        return def;
     return (int)str_to_uint32(b);
 }
 
@@ -535,7 +553,6 @@ static int hexv(char c) {
                                   : -1;
 }
 
-/* a colour attribute: the screen's nearest, -1 if none or unknown */
 static int attr_color(const char *a, int n, const char *name) {
     char b[24];
     if (!attr_text(a, n, name, b, sizeof(b)) || !b[0])
@@ -557,7 +574,6 @@ static int attr_color(const char *a, int n, const char *name) {
 
 static int attr_align(const char *a, int n, int def) {
     char b[12], st[160];
-    /* style="text-align: center" (the only style read) */
     if (attr_text(a, n, "style", st, sizeof(st))) {
         for (char *p = st; *p; p++)
             if (!strncasecmp(p, "text-align", 10)) {
@@ -589,15 +605,71 @@ static int attr_align(const char *a, int n, int def) {
     return def;
 }
 
-// the style stack
+static void apply_style(const char *a, int n) {
+    char st[200];
+    if (!attr_text(a, n, "style", st, sizeof(st)))
+        return;
+    char *p = st;
+    while (*p) {
+        char prop[24], val[48];
+        int k = 0;
+        while (*p == ' ' || *p == ';' || *p == '\t' || *p == '\n')
+            p++;
+        while (*p && *p != ':' && *p != ';')
+            if (k < (int)sizeof(prop) - 1)
+                prop[k++] = (char)(*p++ | 0x20);
+            else
+                p++;
+        while (k && prop[k - 1] == ' ')
+            k--;
+        prop[k] = 0;
+        k = 0;
+        if (*p == ':')
+            p++;
+        while (*p == ' ')
+            p++;
+        while (*p && *p != ';')
+            if (k < (int)sizeof(val) - 1)
+                val[k++] = *p++;
+            else
+                p++;
+        while (k && val[k - 1] == ' ')
+            k--;
+        val[k] = 0;
+        if (!strcmp(prop, "font-weight")) {
+            bool bold = !strcasecmp(val, "bold") ||
+                        !strcasecmp(val, "bolder") ||
+                        (val[0] >= '6' && val[0] <= '9' && strlen(val) == 3);
+            L.st.flags =
+                (uint8_t)(bold ? L.st.flags | IF_BOLD : L.st.flags & ~IF_BOLD);
+        } else if (!strcmp(prop, "font-style")) {
+            bool it = !strcasecmp(val, "italic") || !strcasecmp(val, "oblique");
+            L.st.flags = (uint8_t)(it ? L.st.flags | IF_ITALIC
+                                      : L.st.flags & ~IF_ITALIC);
+        } else if (!strcmp(prop, "text-decoration") ||
+                   !strcmp(prop, "text-decoration-line")) {
+            if (strstr(val, "underline"))
+                L.st.flags |= IF_UNDER;
+            if (strstr(val, "line-through"))
+                L.st.flags |= IF_STRIKE;
+            if (!strcasecmp(val, "none") && L.st.link < 0)
+                L.st.flags &= (uint8_t)~(IF_UNDER | IF_STRIKE);
+        } else if (!strcmp(prop, "color") && L.st.link < 0) {
+            char q[64];
+            int c, qn = snprintf(q, sizeof(q), "color=\"%s\"", val);
+            if ((c = attr_color(q, qn, "color")) >= 0)
+                L.st.color = (uint8_t)c;
+        }
+    }
+}
 
+// the style stack
 static void push(const char *tag) {
     if (L.sp < (int)(sizeof(L.stack) / sizeof(L.stack[0])))
         L.stack[L.sp++] = L.st;
     strlcpy(L.st.tag, tag, sizeof(L.st.tag));
 }
 
-/* back to before the last tag (if it is open); true if it was */
 static bool pop(const char *tag) {
     int k = L.sp - 1;
     if (strcmp(L.st.tag, tag)) {
@@ -607,7 +679,7 @@ static bool pop(const char *tag) {
             return false;
         L.st = L.stack[k];
         L.sp = k;
-        if (L.sp > 0) /* (the one under the tag) */
+        if (L.sp > 0)
             L.st = L.stack[--L.sp];
         return true;
     }
@@ -625,8 +697,7 @@ static bool open_tag(const char *tag) {
 }
 
 // fonts
-
-static void set_size(int level) { /* <font size>: 1..7 */
+static void set_size(int level) {
     level = level < 1 ? 1 : level > 7 ? 7 : level;
     if (level >= 6) {
         L.st.font = FONT_SYSTEM;
@@ -645,7 +716,6 @@ static int size_level(void) {
 }
 
 // pictures, fields
-
 static void image(const char *a, int n) {
     wv_doc_t *d = L.d;
     char src[WV_URL], url[WV_URL], alt[96];
@@ -664,7 +734,7 @@ static void image(const char *a, int n) {
     im->alt = pool_str(alt);
     im->aw = (int16_t)attr_int(a, n, "width", 0);
     im->ah = (int16_t)attr_int(a, n, "height", 0);
-    /* the same picture as last time: kept */
+
     if (k < L.old_nimg && L.old_pool &&
         !strcmp(L.old_pool + L.old_img[k].src, url)) {
         im->pix = L.old_img[k].pix;
@@ -685,7 +755,7 @@ static void image(const char *a, int n) {
         h = alt[0] ? 14 : 20;
         w = w > 160 ? 160 : w;
     }
-    if (w > avail() && w > 0) { /* (too wide: smaller, the same shape) */
+    if (w > avail() && w > 0) {
         h = h * avail() / w;
         w = avail();
     }
@@ -720,7 +790,7 @@ static int field_new(int type, const char *a, int n) {
     f->size = (int16_t)attr_int(a, n, "size", 20);
     f->size = f->size < 2 ? 2 : f->size > 60 ? 60 : f->size;
     f->sel = 0;
-    /* what it held before this layout: kept */
+
     int j = L.nfld++;
     if (j < L.old_nfld && L.old_fld && L.old_pool &&
         L.old_fld[j].type == type &&
@@ -792,7 +862,6 @@ static void input(const char *a, int n) {
     }
 }
 
-/* where the tag `name` closes, from i (or the end) */
 static uint32_t find_close(const char *h, uint32_t len, uint32_t i,
                            const char *name) {
     int nl = (int)strlen(name);
@@ -803,7 +872,6 @@ static uint32_t find_close(const char *h, uint32_t len, uint32_t i,
     return len;
 }
 
-/* past the tag that starts at i */
 static uint32_t tag_end(const char *h, uint32_t len, uint32_t i) {
     char q = 0;
     for (; i < len; i++) {
@@ -819,7 +887,6 @@ static uint32_t tag_end(const char *h, uint32_t len, uint32_t i) {
     return len;
 }
 
-/* text between i and j without its tags, as the code page */
 static void plain(const char *h, uint32_t i, uint32_t j, char *out, int sz,
                   bool keep_lines) {
     int o = 0;
@@ -861,7 +928,7 @@ static void plain(const char *h, uint32_t i, uint32_t j, char *out, int sz,
     out[o] = 0;
 }
 
-/* <select>: its options, to </select>; returns where to go on */
+/* <select> */
 static uint32_t select_field(const char *h, uint32_t len, uint32_t i,
                              const char *a, int n) {
     uint32_t end = find_close(h, len, i, "select");
@@ -943,18 +1010,17 @@ static uint32_t button_field(const char *h, uint32_t len, uint32_t i,
         if (!f->value[0])
             strlcpy(f->value, label[0] ? label : "Submit", sizeof(f->value));
         field_item(k, button_w(label[0] ? label : f->value), 13);
-        f->initial = pool_str(label[0] ? label : f->value); /* (its label) */
+        f->initial = pool_str(label[0] ? label : f->value);
     }
     return tag_end(h, len, end);
 }
 
 // tags
-
 static bool is(const char *t, const char *name) { return !strcmp(t, name); }
 
 static void frame_link(wv_doc_t *d, const char *a, int n, bool inline_);
 
-/* the heading levels: font, scale, the space around them */
+/* the heading levels */
 static void heading(int level, const char *a, int n) {
     block(level <= 2 ? 10 : 8);
     push(level == 1 ? "h1" : level == 2 ? "h2" : "h3");
@@ -963,7 +1029,6 @@ static void heading(int level, const char *a, int n) {
     L.st.align = (uint8_t)attr_align(a, n, L.st.align);
 }
 
-/* a tag: what it does; returns where to go on (past what it took) */
 static uint32_t tag(const char *t, bool close, const char *a, int n,
                     const char *h, uint32_t len, uint32_t next) {
     wv_doc_t *d = L.d;
@@ -975,6 +1040,7 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
         if (!close) {
             push("p");
             L.st.align = (uint8_t)attr_align(a, n, L.st.align);
+            apply_style(a, n);
         }
     } else if (is(t, "div") || is(t, "center") || is(t, "address") ||
                is(t, "article") || is(t, "section") || is(t, "header") ||
@@ -993,6 +1059,9 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
                 L.st.align = AL_CENTER;
             else
                 L.st.align = (uint8_t)attr_align(a, n, L.st.align);
+            if (is(t, "address"))
+                L.st.flags |= IF_ITALIC;
+            apply_style(a, n);
             if (form && d->nforms < WV_FORMS) {
                 char act[WV_URL], url[WV_URL], m[8];
                 attr_url(a, n, "action", act, sizeof(act));
@@ -1034,10 +1103,30 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
             if (pop(is(t, "ol") ? "ol" : "ul") && L.lists)
                 L.lists--;
         } else {
-            push(is(t, "ol") ? "ol" : "ul");
+            bool ol = is(t, "ol");
+            push(ol ? "ol" : "ul");
             L.st.left = (int16_t)(L.st.left + INDENT + 4);
             if (L.lists < 10) {
-                L.list_ol[L.lists] = is(t, "ol");
+                int depth = 0;
+                for (int k = 0; k < L.lists && k < 10; k++)
+                    depth += L.list_type[k] == 'd' || L.list_type[k] == 'c' ||
+                             L.list_type[k] == 's';
+                char type = ol           ? '1'
+                            : depth == 0 ? 'd'
+                            : depth == 1 ? 'c'
+                                         : 's';
+                char ty[12];
+                if (attr_text(a, n, "type", ty, sizeof(ty)) && ty[0]) {
+                    if (ol && strchr("1aAiI", ty[0]) && !ty[1])
+                        type = ty[0];
+                    else if (!ol && !strcasecmp(ty, "disc"))
+                        type = 'd';
+                    else if (!ol && !strcasecmp(ty, "circle"))
+                        type = 'c';
+                    else if (!ol && !strcasecmp(ty, "square"))
+                        type = 's';
+                }
+                L.list_type[L.lists] = type;
                 L.list_n[L.lists] = attr_int(a, n, "start", 1) - 1;
             }
             L.lists++;
@@ -1046,19 +1135,43 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
         block(0);
         if (!close && L.lists) {
             int k = L.lists - 1 < 10 ? L.lists - 1 : 9;
-            L.bullet = L.list_ol[k] ? ++L.list_n[k] : -1;
+            char ty[12];
+            int v = attr_int(a, n, "value", -1);
+            if (v >= 0)
+                L.list_n[k] = v - 1;
+            L.list_n[k]++;
+            L.bullet = true;
+            L.bullet_type = L.list_type[k];
+            L.bullet_n = L.list_n[k];
+            if (attr_text(a, n, "type", ty, sizeof(ty)) && ty[0]) {
+                bool ol = !strchr("dcs", L.list_type[k]);
+                if (ol && strchr("1aAiI", ty[0]) && !ty[1])
+                    L.bullet_type = ty[0];
+                else if (!ol && strchr("dcs", ty[0] | 0x20))
+                    L.bullet_type = (char)(ty[0] | 0x20);
+            }
+        } else if (!close) {
+            L.bullet = true;
+            L.bullet_type = 'd';
         }
     } else if (is(t, "dl")) {
         block(6);
-        if (close)
+        if (close) {
+            pop("dt");
             pop("dd");
+        }
     } else if (is(t, "dt") || is(t, "dd")) {
         if (open_tag("dd"))
             pop("dd");
+        if (open_tag("dt"))
+            pop("dt");
         block(0);
         if (!close && is(t, "dd")) {
             push("dd");
             L.st.left = (int16_t)(L.st.left + INDENT);
+        } else if (!close) {
+            push("dt");
+            L.st.flags |= IF_BOLD;
         }
     } else if (is(t, "blockquote")) {
         block(6);
@@ -1106,8 +1219,22 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
             pop("b");
         else {
             push("b");
-            if (L.st.font == FONT_SMALL)
-                L.st.font = FONT_SYSTEM;
+            L.st.flags |= IF_BOLD;
+        }
+    } else if (is(t, "i") || is(t, "em") || is(t, "cite") || is(t, "var") ||
+               is(t, "dfn")) {
+        if (close)
+            pop("i");
+        else {
+            push("i");
+            L.st.flags |= IF_ITALIC;
+        }
+    } else if (is(t, "span")) {
+        if (close)
+            pop("span");
+        else {
+            push("span");
+            apply_style(a, n);
         }
     } else if (is(t, "u") || is(t, "ins")) {
         if (close)
@@ -1165,7 +1292,7 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
         if (close) {
             pop("a");
         } else {
-            if (open_tag("a")) /* (an <a> not closed: this ends it) */
+            if (open_tag("a"))
                 pop("a");
             push("a");
             char href[WV_URL], url[WV_URL];
@@ -1201,7 +1328,7 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
             d->link_c = (uint8_t)c;
         if ((c = attr_color(a, n, "vlink")) >= 0)
             d->vlink_c = (uint8_t)c;
-        if (d->fg == d->bg) /* (unreadable: the usual) */
+        if (d->fg == d->bg)
             L.st.color = d->fg = d->bg == BLACK ? WHITE : BLACK;
     } else if (is(t, "base") && !close) {
         char href[WV_URL];
@@ -1217,22 +1344,18 @@ static uint32_t tag(const char *t, bool close, const char *a, int n,
         return tag_end(h, len, end);
     } else if (is(t, "frame") && !close) {
         frame_link(d, a, n, false);
-    } else if (is(t, "iframe") && !close) { /* a link, what's in it skipped */
+    } else if (is(t, "iframe") && !close) {
         frame_link(d, a, n, true);
         return tag_end(h, len, find_close(h, len, next, t));
     } else if ((is(t, "script") || is(t, "style") || is(t, "svg") ||
                 is(t, "template") || is(t, "object") || is(t, "noembed") ||
                 is(t, "noframes")) &&
                !close) {
-        /* (noframes: for browsers without frames; frames are links here,
-         * so the "your browser doesn't do frames" text isn't shown) */
         return tag_end(h, len, find_close(h, len, next, t));
     }
     return next;
 }
 
-/* a frame (or an iframe): a link to its page, as Lynx shows them. Its
- * name: title=, else name=, else the file it shows */
 static void frame_link(wv_doc_t *d, const char *a, int n, bool inline_) {
     char src[WV_URL], url[WV_URL], label[80];
     if (!attr_url(a, n, "src", src, sizeof(src)) || !src[0] ||
@@ -1246,7 +1369,7 @@ static void frame_link(wv_doc_t *d, const char *a, int n, bool inline_) {
         }
     }
     if (!inline_) {
-        if (!L.frames) { /* the first: what this page is */
+        if (!L.frames) {
             L.frames = true;
             block(6);
             text("This page is in frames. Each one opens as a page:", 51);
@@ -1273,9 +1396,32 @@ static void frame_link(wv_doc_t *d, const char *a, int n, bool inline_) {
 }
 
 // the page
+static void anchor(const char *name) {
+    wv_doc_t *d = L.d;
+    if (!name[0] || !grow((void **)&d->anchors, &d->cap_anchors, d->nanchors,
+                          sizeof(wv_anchor_t), 16))
+        return;
+    wv_anchor_t *an = &d->anchors[d->nanchors++];
+    an->name = pool_str(name);
+    an->y = L.line_has ? L.y : L.y + (L.y > 0 ? L.gap : 0);
+}
+
+int32_t doc_anchor(const wv_doc_t *d, const char *name) {
+    char want[96];
+    strlcpy(want, name, sizeof(want));
+    url_decode(want, false);
+    for (int k = 0; k < d->nanchors; k++)
+        if (!strcmp(doc_str(d, d->anchors[k].name), want))
+            return d->anchors[k].y;
+    for (int k = 0; k < d->nanchors; k++)
+        if (!strcasecmp(doc_str(d, d->anchors[k].name), want))
+            return d->anchors[k].y;
+    return -1;
+}
 
 static void reset_doc(wv_doc_t *d) {
     d->nitems = 0;
+    d->nanchors = 0;
     d->pool_len = 0;
     d->nlinks = 0;
     d->nimages = 0;
@@ -1287,7 +1433,6 @@ static void reset_doc(wv_doc_t *d) {
 }
 
 void doc_layout(wv_doc_t *d, int width) {
-    /* what it had: to keep pictures and what fields hold */
     memset(&L, 0, sizeof(L));
     L.d = d;
     L.old_pool = d->pool;
@@ -1321,7 +1466,7 @@ void doc_layout(wv_doc_t *d, int width) {
     L.x = 4;
     L.y = 4;
     L.form = -1;
-    pool_add("", 0, true); /* (offset 0: "") */
+    pool_add("", 0, true);
 
     const char *h = d->html;
     uint32_t len = d->html_len, i = 0;
@@ -1353,22 +1498,28 @@ void doc_layout(wv_doc_t *d, int width) {
                 (h[p] >= '0' && h[p] <= '9')))
             t[tn++] = (char)(h[p++] | 0x20);
         t[tn] = 0;
-        if (!tn) { /* a "<" on its own: text */
+        if (!tn) {
             text("<", 1);
             i++;
             continue;
         }
         while (p < len && ((h[p] >= 'a' && h[p] <= 'z') ||
                            (h[p] >= 'A' && h[p] <= 'Z') || h[p] == '-'))
-            p++; /* (a longer name than kept) */
+            p++;
         uint32_t end = tag_end(h, len, p);
         int an = (int)(end - p) - (end <= len && end > p && h[end - 1] == '>');
-        i = tag(t, close, h + p, an < 0 ? 0 : an, h, len, end);
+        an = an < 0 ? 0 : an;
+        char name[64] = "";
+        if (!close && !attr_text(h + p, an, "id", name, sizeof(name)) &&
+            !strcmp(t, "a"))
+            attr_text(h + p, an, "name", name, sizeof(name));
+        i = tag(t, close, h + p, an, h, len, end);
+        if (name[0])
+            anchor(name);
     }
     finish_line();
     d->height = L.y + 8;
 
-    /* what was not kept */
     for (int k = 0; k < L.old_nimg; k++)
         kfree(L.old_img[k].pix);
     kfree((void *)L.old_pool);
@@ -1382,14 +1533,14 @@ void doc_free(wv_doc_t *d) {
     kfree(d->pool);
     kfree(d->links);
     kfree(d->fields);
+    kfree(d->anchors);
     kfree(d->html);
     memset(d, 0, sizeof(*d));
 }
 
 int doc_item_at_y(const wv_doc_t *d, int32_t y) {
     int lo = 0, hi = d->nitems;
-    while (lo < hi) { /* (the first that could reach down to y: none is
-                       * taller than max_h) */
+    while (lo < hi) {
         int mid = (lo + hi) / 2;
         if (d->items[mid].y + d->max_h < y)
             lo = mid + 1;

@@ -21,7 +21,6 @@
 #define MAX_H 24
 #define MAX_CELLS (MAX_W * MAX_H)
 
-/* a cell: how many mines round it (0..8), and these */
 #define C_COUNT 0x0F
 #define C_MINE 0x10
 #define C_OPEN 0x20

@@ -2135,7 +2135,156 @@ static int low_memory_test(void) {
     return fails;
 }
 
+/* World View: bold, italic, underlined; lists (bullets by depth, type=,
+ * start=, value=); anchors (name=, id=): #NAME links jump there, on the
+ * page and on another one */
+static void put_text(const char *path, const char *t) {
+    fat_file_t ff;
+    fs_delete(path);
+    if (fs_create(path, &ff)) {
+        fs_write(&ff, t, (int)strlen(t));
+        fs_close(&ff);
+    }
+}
+
+static int web_style(void) {
+    int fails = 0;
+    char b[300];
+    fs_mkdir("/WEBS");
+    static char pg[6000];
+    int n = snprintf(
+        pg, sizeof pg,
+        "<title>Styles</title><h2 id=\"top\">Styles</h2>"
+        "<p>Plain <b>bold</b> <i>italic</i> <u>under</u> "
+        "<b><i>both</i></b> <em>em</em> <strong>strong</strong> "
+        "and <span style=\"font-weight: bold\">sbold</span> "
+        "and <span style=\"font-style:italic; text-decoration: underline\">"
+        "sital</span> <cite>cite</cite>"
+        "<h3>Heading <i>tilt</i></h3>"
+        "<ul><li>One<li>Two<ul><li>Inner<ul><li>Deep</ul></ul><li>Three</ul>"
+        "<ul type=square><li>Sq</ul>"
+        "<ol type=A><li>Alpha<li>Beta</ol>"
+        "<ol type=i start=3><li>Third<li value=9>Ninth</ol>"
+        "<ol type=a start=27><li>Late</ol>"
+        "<dl><dt>Term<dd>Its meaning</dl>"
+        "<p><a href=\"#end\">To the end</a> "
+        "<a href=\"STYLE2.HTM#sec\">Two, its section</a>");
+    for (int i = 0; i < 60; i++)
+        n += snprintf(pg + n, sizeof pg - n, "<p>Filler line %d", i);
+    snprintf(pg + n, sizeof pg - n,
+             "<p><a name=\"end\">The end</a> <a href=\"#top\">Back up</a>");
+    put_text("/WEBS/STYLE.HTM", pg);
+    n = snprintf(pg, sizeof pg, "<title>Two</title><p>Page two");
+    for (int i = 0; i < 60; i++)
+        n += snprintf(pg + n, sizeof pg - n, "<p>Two filler %d", i);
+    snprintf(pg + n, sizeof pg - n, "<h2 id=\"sec\">The section</h2><p>Here.");
+    put_text("/WEBS/STYLE2.HTM", pg);
+
+    fo_open(NULL, "/WEBS/STYLE.HTM");
+    wv_state_t *s = wv_wait();
+    window *w = wv_window();
+    T("the page opens", w && s && page_has(s, "Filler line 59"));
+    if (!s)
+        return fails;
+    sim_shot("webstyle");
+    const wv_item_t *it;
+    it = wv_word(s, "bold");
+    T("<b>: bold", it && (it->flags & IF_BOLD));
+    it = wv_word(s, "italic");
+    T("<i>: italic", it && (it->flags & IF_ITALIC) && !(it->flags & IF_BOLD));
+    it = wv_word(s, "under");
+    T("<u>: underlined", it && (it->flags & IF_UNDER));
+    it = wv_word(s, "both");
+    T("<b><i>: both", it && (it->flags & IF_BOLD) && (it->flags & IF_ITALIC));
+    it = wv_word(s, "em");
+    const wv_item_t *st = wv_word(s, "strong"), *ci = wv_word(s, "cite");
+    T("<em>, <strong>, <cite>", it && (it->flags & IF_ITALIC) && st &&
+                                    (st->flags & IF_BOLD) && ci &&
+                                    (ci->flags & IF_ITALIC));
+    it = wv_word(s, "sbold");
+    st = wv_word(s, "sital");
+    T("style=: font-weight, font-style, text-decoration",
+      it && (it->flags & IF_BOLD) && st && (st->flags & IF_ITALIC) &&
+          (st->flags & IF_UNDER));
+    it = wv_word(s, "Plain");
+    T("... plain text: none", it && !(it->flags & (IF_BOLD | IF_ITALIC)));
+    /* the bullets: by depth disc, circle, square */
+    int shapes[8], nb = 0;
+    for (int i = 0; i < s->doc.nitems && nb < 8; i++)
+        if (s->doc.items[i].kind == IT_BOX && (s->doc.items[i].flags & 0x80))
+            shapes[nb++] = s->doc.items[i].ref;
+    snprintf(b, sizeof b, "    bullets %d: %d %d %d %d %d %d\n", nb, shapes[0],
+             shapes[1], shapes[2], shapes[3], shapes[4], shapes[5]);
+    wr(1, b);
+    T("bullets: disc, circle inside, square deeper; type=square",
+      nb == 6 && shapes[0] == BUL_DISC && shapes[2] == BUL_CIRCLE &&
+          shapes[3] == BUL_SQUARE && shapes[4] == BUL_DISC &&
+          shapes[5] == BUL_SQUARE);
+    T("<ol type=A>, type=i start=3, value=, type=a past z",
+      page_has(s, "A.") && page_has(s, "B.") && page_has(s, "iii.") &&
+          page_has(s, "ix.") && page_has(s, "aa."));
+    it = wv_word(s, "Term");
+    T("<dt>: bold", it && (it->flags & IF_BOLD));
+
+    /* #end: on this page, no fetch; Back comes back up */
+    int32_t end_y = -1, top_y = -1;
+    for (int i = 0; i < s->doc.nanchors; i++) {
+        if (!strcmp(doc_str(&s->doc, s->doc.anchors[i].name), "end"))
+            end_y = s->doc.anchors[i].y;
+        if (!strcmp(doc_str(&s->doc, s->doc.anchors[i].name), "top"))
+            top_y = s->doc.anchors[i].y;
+    }
+    const wv_item_t *end = wv_word(s, "The end");
+    T("anchors: name= and id=", end && end_y >= 0 && top_y >= 0 &&
+                                    end_y <= end->y && end->y - end_y < 20);
+    wv_click(s, wv_word(s, "To the end"));
+    web_frames(3);
+    snprintf(b, sizeof b, "    scroll %d, end at %d, url %s\n", (int)s->scroll,
+             (int)end_y, s->url);
+    wr(1, b);
+    T("#end: jumps there, no fetch",
+      !s->loading && end && end->y >= s->scroll &&
+          end->y < s->scroll + s->view->ah && s->scroll > 100 &&
+          !strcmp(s->url, "file:/WEBS/STYLE.HTM#end") &&
+          !strcmp(ctl_text(s->addr), "file:/WEBS/STYLE.HTM#end"));
+    sim_shot("webstyle_end");
+    wv_click(s, wv_word(s, "Back up"));
+    web_frames(3);
+    T("#top: back up", s->scroll < 30);
+    sim_click(s->btn[0]->ax + 4, s->btn[0]->ay + 4);
+    web_frames(3);
+    T("Back: to #end again", s->scroll > 100 && !s->loading &&
+                                 !strcmp(s->url, "file:/WEBS/STYLE.HTM#end"));
+    sim_click(s->btn[0]->ax + 4, s->btn[0]->ay + 4);
+    web_frames(3);
+    T("... Back again: where it was",
+      s->scroll < end_y - 100 && !strcmp(s->url, "file:/WEBS/STYLE.HTM"));
+    /* another page's #sec: fetched, then there */
+    wv_click(s, wv_word(s, "Two,"));
+    s = wv_wait();
+    const wv_item_t *sec = wv_word(s, "The section");
+    snprintf(b, sizeof b, "    scroll %d, section at %d\n", (int)s->scroll,
+             sec ? (int)sec->y : -1);
+    wr(1, b);
+    T("another page's #sec: opened there",
+      page_has(s, "Page two") && sec && sec->y >= s->scroll &&
+          sec->y < s->scroll + s->view->ah && s->scroll > 100);
+    sim_shot("webstyle_sec");
+    /* typed in the address bar */
+    wv_address(s, "file:/WEBS/STYLE.HTM#end");
+    s = wv_wait();
+    T("typed with #end: there",
+      end_y > 0 && s->scroll > 100 && page_has(s, "Filler line 1"));
+    if (w)
+        wm_close(w);
+    web_frames(3);
+    fs_rm_rf("/WEBS");
+    return fails;
+}
+
 int scen_net(const char *name) {
+    if (!strcmp(name, "webstyle"))
+        return web_style();
     if (!strcmp(name, "web"))
         return web_test();
     if (!strcmp(name, "webfiles"))

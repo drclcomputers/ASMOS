@@ -3,17 +3,9 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-/* Characters: the web's (UTF-8; older pages Windows-1252) to the bytes
- * the fonts draw (the code page chosen in Settings), with plain stand-ins
- * for what it doesn't have (curly quotes -> straight, accents dropped).
- * And the fonts: widths kept here (a page is measured word by word), and
- * glyphs drawn twice as big for headings. */
-
 #include "extapps/worldview/wv.h"
 
 // characters
-
-/* Windows-1252's 0x80..0x9F (0: unused) */
 static const uint16_t CP1252[32] = {
     0x20AC, 0,      0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
     0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,      0x017D, 0,
@@ -41,13 +33,12 @@ uint32_t txt_next(const char *s, uint32_t len, uint32_t *i) {
             return cp;
         }
     }
-    (*i)++; /* not UTF-8: Windows-1252 */
+    (*i)++;
     if (c < 0xA0)
         return CP1252[c - 0x80] ? CP1252[c - 0x80] : '?';
     return c;
 }
 
-/* letters without their accents: U+00C0..U+00FF, U+0100..U+017F */
 static const char LATIN1[] =
     "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
 static const char LATIN_A[] =
@@ -81,8 +72,7 @@ int txt_to_cp(uint32_t cp, char out[4]) {
         return 1;
     }
     int b = cp_byte(cp);
-    if (b < 0 && cp >= 0x218 && cp <= 0x21B) /* s, t with a comma below: the
-                                              * ones with a cedilla */
+    if (b < 0 && cp >= 0x218 && cp <= 0x21B)
         b = cp_byte(cp == 0x218   ? 0x15E
                     : cp == 0x219 ? 0x15F
                     : cp == 0x21A ? 0x162
@@ -187,8 +177,6 @@ int txt_cp_to_utf8(uint8_t b, char out[4]) {
 }
 
 // entities
-
-/* U+00A0..U+00FF, in order */
 static const char *const LATIN1_NAMES =
     "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not "
     "shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 "
@@ -239,7 +227,7 @@ uint32_t txt_entity(const char *name, int n) {
             if (v > 0x10FFFF)
                 return 0;
         }
-        if (v >= 0x80 && v < 0xA0) /* (pages mean Windows-1252 there) */
+        if (v >= 0x80 && v < 0xA0)
             v = CP1252[v - 0x80] ? CP1252[v - 0x80] : '?';
         return v;
     }
@@ -257,12 +245,11 @@ uint32_t txt_entity(const char *name, int n) {
     return 0;
 }
 
-// fonts: widths (and glyphs, for big text) kept
-
+// fonts
 #define NF 4
 static const int FONTS[NF] = {FONT_SMALL, FONT_SYSTEM, FONT_TERM, FONT_MONO8};
-static int8_t s_w[NF][256];       /* ink widths, -1 not asked yet */
-static uint8_t s_rows[2][256][8]; /* FONT_SMALL, FONT_SYSTEM glyphs */
+static int8_t s_w[NF][256];
+static uint8_t s_rows[2][256][8];
 static bool s_have_rows[2][256];
 static bool s_ready;
 
@@ -337,7 +324,7 @@ void wv_draw_text(int x, int y, const char *s, int n, uint8_t color, int font,
             for (int col = 0; bits; col++, bits <<= 1) {
                 if (!(bits & 0x80))
                     continue;
-                int run = 1; /* (a run of dots: one rectangle) */
+                int run = 1;
                 while ((uint8_t)(bits << run) & 0x80)
                     run++;
                 fill_rect(x + col * scale, y + r * scale, run * scale, scale,
@@ -347,5 +334,64 @@ void wv_draw_text(int x, int y, const char *s, int n, uint8_t color, int font,
             }
         }
         x += adv;
+    }
+}
+
+// bold
+int wv_char_ws(int font, int scale, int flags, uint8_t c) {
+    return wv_char_w(font, scale, c) + (flags & IF_BOLD ? scale : 0);
+}
+
+int wv_text_ws(int font, int scale, int flags, const char *s, int n) {
+    int w = 0;
+    for (int i = 0; i < n; i++)
+        w += wv_char_ws(font, scale, flags, (uint8_t)s[i]);
+    return w;
+}
+
+static const uint8_t *glyph_rows(int font, uint8_t c) {
+    static uint8_t rows[8];
+    int k = font_slot(font);
+    if (k < 2) {
+        if (!s_have_rows[k][c])
+            ink(font, c);
+        return s_rows[k][c];
+    }
+    int w = 0;
+    memset(rows, 0, sizeof(rows));
+    font_glyph(font, c, rows, &w);
+    return rows;
+}
+
+void wv_draw_styled(int x, int y, const char *s, int n, uint8_t color, int font,
+                    int scale, int flags) {
+    if (!(flags & (IF_BOLD | IF_ITALIC))) {
+        wv_draw_text(x, y, s, n, color, font, scale);
+        return;
+    }
+
+    int gf = scale > 1 && font_slot(font) >= 2 ? FONT_SYSTEM : font;
+    int rows = wv_font_h(gf, 1);
+    rows = rows > 8 ? 8 : rows;
+    int extra = flags & IF_BOLD ? 1 : 0;
+    for (int i = 0; i < n; i++) {
+        uint8_t c = (uint8_t)s[i];
+        const uint8_t *g = glyph_rows(gf, c);
+        for (int r = 0; r < rows; r++) {
+            int lean = flags & IF_ITALIC ? (rows - 1 - r) / 3 : 0;
+            uint8_t bits = g[r];
+            for (int col = 0; bits; col++, bits <<= 1) {
+                if (!(bits & 0x80))
+                    continue;
+                int run = 1;
+                while ((uint8_t)(bits << run) & 0x80)
+                    run++;
+                fill_rect(x + (col + lean) * scale, y + r * scale,
+                          (run + extra) * scale, scale, color);
+                bits = (uint8_t)(bits << (run - 1));
+                col += run - 1;
+            }
+        }
+        x += wv_char_ws(font, scale, flags, c);
     }
 }

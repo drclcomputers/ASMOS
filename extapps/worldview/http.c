@@ -35,6 +35,9 @@ bool url_split(const char *url, wv_url_t *u) {
     if (!strncasecmp(p, "about:", 6)) { /* about:bookmarks */
         u->scheme = SCH_ABOUT;
         strlcpy(u->path, p + 6, sizeof(u->path));
+        char *hash = strchr(u->path, '#');
+        if (hash)
+            *hash = 0;
         return true;
     }
     if (!strncasecmp(p, "file:", 5)) { /* file:/HDA/PAGE.HTM, file:///... */
@@ -108,7 +111,6 @@ bool url_split(const char *url, wv_url_t *u) {
     return true;
 }
 
-/* "a/b/../c" -> "a/c", "./" dropped */
 static void tidy_path(char *p) {
     char *q = strchr(p, '?');
     char keep[WV_URL];
@@ -159,7 +161,7 @@ void url_join(const char *base, const char *rel, char *out, int sz) {
         rel++;
     wv_url_t b;
     if (url_split(rel, &b) || !strncasecmp(rel, "mailto:", 7) ||
-        !url_split(base, &b)) { /* (absolute already) */
+        !url_split(base, &b)) {
         strlcpy(out, rel, (size_t)sz);
         return;
     }
@@ -204,7 +206,9 @@ void url_join(const char *base, const char *rel, char *out, int sz) {
     if (hash)
         *hash = 0;
     tidy_path(path);
-    snprintf(out, sz, "%s%s", origin, path);
+
+    const char *frag = strchr(rel, '#');
+    snprintf(out, sz, "%s%s%s", origin, path, frag ? frag : "");
 }
 
 int url_encode(const char *in, char *out, int sz) {
@@ -253,7 +257,6 @@ void url_decode(char *s, bool plus) {
 }
 
 // fetching
-
 void fetch_fail(wv_fetch_t *f, const char *why) {
     if (f->sock >= 0)
         tcp_abort(f->sock);
@@ -265,7 +268,6 @@ void fetch_fail(wv_fetch_t *f, const char *why) {
     f->state = F_FAILED;
 }
 
-/* where to connect: the proxy, or the URL's host */
 static bool target(const wv_fetch_t *f, wv_url_t *u, char *host, int hsz,
                    uint16_t *port) {
     if (!url_split(f->url, u))
@@ -285,7 +287,6 @@ static bool target(const wv_fetch_t *f, wv_url_t *u, char *host, int hsz,
     return true;
 }
 
-/* the name looked up next */
 static void goto_dns(wv_fetch_t *f, const char *host, uint16_t port) {
     f->req_sent = 0;
     f->dns = dns_start(host);
@@ -298,7 +299,6 @@ static void goto_dns(wv_fetch_t *f, const char *host, uint16_t port) {
 
 char *(*g_wv_about)(const char *url, uint32_t *len, char *show_at, int sz);
 
-/* about:...: World View's own page, made now */
 static void about_page(wv_fetch_t *f) {
     char at[WV_URL];
     strlcpy(at, f->url, sizeof(at));
@@ -318,7 +318,6 @@ static void about_page(wv_fetch_t *f) {
     f->state = F_DONE;
 }
 
-/* file:/path: read from the disk, all at once */
 static void local_file(wv_fetch_t *f, char *path) {
     url_decode(path, false);
     app_dirent_t de;
@@ -401,13 +400,13 @@ static void begin(wv_fetch_t *f) {
         fetch_fail(f, "Not enough memory.");
         return;
     }
-    if (u.scheme >= SCH_GOPHER) { /* no head: what it is, known now */
+    if (u.scheme >= SCH_GOPHER) {
         f->head_done = true;
         f->status = 200;
         f->req_len = 0;
         if (u.scheme == SCH_GOPHER &&
             !gopher_request(f, &u, f->req, WV_URL + 512)) {
-            f->state = F_DONE; /* (a search: the page asking for words) */
+            f->state = F_DONE;
             return;
         }
         if (f->state == F_FAILED)
@@ -477,7 +476,6 @@ void fetch_free(wv_fetch_t *f) {
         f->state = F_IDLE;
 }
 
-/* what is kept of a download: into its file */
 static void flush(wv_fetch_t *f) {
     if (f->save[0] && f->len && !f->save_failed)
         f->save_failed = !A->file_append(f->save, f->body, (int)f->len);
@@ -493,10 +491,9 @@ bool fetch_save_to(wv_fetch_t *f, const char *path) {
     return !f->save_failed;
 }
 
-/* n more bytes of the body */
 void fetch_keep(wv_fetch_t *f, const uint8_t *b, uint32_t n) {
     f->total += n;
-    if (f->download) { /* (no end: held, or flushed into the file) */
+    if (f->download) {
         if (f->len + n > f->cap) {
             uint32_t cap = DL_HOLD + 4096;
             uint8_t *nb = (uint8_t *)kmalloc(cap + 1);
@@ -510,7 +507,7 @@ void fetch_keep(wv_fetch_t *f, const uint8_t *b, uint32_t n) {
             f->body = nb;
             f->cap = cap;
         }
-        if (f->len + n > f->cap) { /* (more than one read past the hold) */
+        if (f->len + n > f->cap) {
             flush(f);
             if (f->len + n > f->cap) {
                 fetch_fail(f, "The download overran.");
@@ -549,7 +546,6 @@ void fetch_keep(wv_fetch_t *f, const uint8_t *b, uint32_t n) {
     f->body[f->len] = 0;
 }
 
-/* the body, through the chunks if it comes in chunks */
 static void body_bytes(wv_fetch_t *f, const uint8_t *b, uint32_t n) {
     if (!f->chunked) {
         fetch_keep(f, b, n);
@@ -557,8 +553,7 @@ static void body_bytes(wv_fetch_t *f, const uint8_t *b, uint32_t n) {
     }
     uint32_t i = 0;
     while (i < n && f->chunk_st != 3) {
-        if (f->chunk_st == 0 || f->chunk_st == 2) { /* a size line, or the
-                                                     * CRLF after data */
+        if (f->chunk_st == 0 || f->chunk_st == 2) {
             char c = (char)b[i++];
             if (c == '\n') {
                 f->chunk_line[f->chunk_line_len] = 0;
@@ -597,7 +592,6 @@ static void header_value(const char *line, const char *name, char *out,
     strlcpy(out, line, (size_t)sz);
 }
 
-/* the head read: what it says */
 static void parse_head(wv_fetch_t *f) {
     char *p = f->head;
     char *nl = strchr(p, '\n');
@@ -641,7 +635,6 @@ static void parse_head(wv_fetch_t *f) {
     }
 }
 
-/* bytes from the connection: the head first, then the body */
 static void got(wv_fetch_t *f, const uint8_t *b, uint32_t n) {
     uint32_t i = 0;
     while (!f->head_done && i < n) {
@@ -662,14 +655,13 @@ static void got(wv_fetch_t *f, const uint8_t *b, uint32_t n) {
 }
 
 static bool finished(const wv_fetch_t *f) {
-    if (!f->head_done || f->scheme >= SCH_GOPHER) /* (those: till closed) */
+    if (!f->head_done || f->scheme >= SCH_GOPHER)
         return false;
     if (f->chunked)
         return f->chunk_st == 3;
     return f->clen >= 0 && f->total >= (uint32_t)f->clen;
 }
 
-/* is it a page (text, HTML, a picture) or a file to keep? */
 void fetch_headed(wv_fetch_t *f) {
     if ((!f->may_download && !f->save_any) || f->status != 200 || f->download)
         return;
@@ -682,7 +674,7 @@ void fetch_headed(wv_fetch_t *f) {
     uint32_t most = pic ? WV_IMG_FILE_MAX : f->max;
     if (!page || (f->clen > 0 && (uint32_t)f->clen > most && pic))
         f->download = true;
-    if (f->download && f->len) { /* (what came with the head) */
+    if (f->download && f->len) {
         uint8_t *b = f->body;
         uint32_t n = f->len;
         f->body = NULL;
@@ -693,7 +685,6 @@ void fetch_headed(wv_fetch_t *f) {
     }
 }
 
-/* done: a redirect starts again, else it is DONE */
 void fetch_complete(wv_fetch_t *f);
 void fetch_complete(wv_fetch_t *f) {
     if (f->sock >= 0)
@@ -713,13 +704,12 @@ void fetch_complete(wv_fetch_t *f) {
         char next[WV_URL];
         url_join(f->url, f->location, next, sizeof(next));
         if (!strncasecmp(next, "file:", 5) || !strncasecmp(next, "about:", 6)) {
-            /* (a site can't read files, or work World View's own pages) */
             fetch_fail(f, "The site sent it to a file on this computer: "
                           "not followed.");
             return;
         }
         strlcpy(f->url, next, sizeof(f->url));
-        if (f->status != 307 && f->status != 308) { /* (then a GET) */
+        if (f->status != 307 && f->status != 308) {
             kfree(f->post);
             f->post = NULL;
             f->post_len = 0;
@@ -735,7 +725,7 @@ void fetch_complete(wv_fetch_t *f) {
     } else if (f->scheme == SCH_GOPHER) {
         gopher_done(f);
     }
-    if (!f->body) { /* (an empty body: still something to show) */
+    if (!f->body) {
         f->body = (uint8_t *)kmalloc(1);
         if (f->body)
             f->body[0] = 0;
@@ -803,7 +793,7 @@ int fetch_step(wv_fetch_t *f) {
         }
         static uint8_t buf[2048];
         if (f->download && !f->save[0] && f->len >= DL_HOLD) {
-            f->since = now; /* (waits for its file: the server waits too) */
+            f->since = now;
             break;
         }
         for (int round = 0; round < 16; round++) {

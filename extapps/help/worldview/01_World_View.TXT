@@ -3,7 +3,8 @@
 World View is a web browser for the web an old machine can still read:
 FrogFind (a search engine that turns any site into simple pages),
 68k.news, plain http:// sites, and the file servers of the old internet:
-gopher:// and ftp://. It shows text, links, headings, lists, forms, and
+gopher:// and ftp://. It shows text (bold, italic, underlined), links,
+headings, lists (bullets, numbers, letters, Roman numerals), forms, and
 GIF, BMP and JPEG pictures. It doesn't run scripts or style sheets.
 
 - The address goes in the box at the top; Enter goes there. A site's
@@ -13,6 +14,9 @@ GIF, BMP and JPEG pictures. It doesn't run scripts or style sheets.
   goes back too.
 - Over a link the pointer becomes a hand, and the link's address shows
   in the status line. Click it to go there.
+- A link to a place on a page (page.htm#NAME, or just #NAME) opens the
+  page there: where <a name="NAME"> or id="NAME" is. On the same page it
+  only scrolls; Back goes back to where you were.
 - Right-click a link: Open Link, Save Link As..., Copy Link Address. A
   picture: View Picture, Save Picture As..., Copy Picture Address.
 - Forms: click a field and type. Enter (or the form's button) sends it.
